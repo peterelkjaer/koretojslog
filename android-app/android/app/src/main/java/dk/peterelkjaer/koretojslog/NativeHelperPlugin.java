@@ -375,13 +375,22 @@ public class NativeHelperPlugin extends Plugin {
         call.resolve();
     }
 
-    /** Gemte fartgrænse-felter: antal og størrelse, eller ryd dem (clear: true). */
+    /** Tallene til telefonens Ride Mode (samme som Android Auto-skærmen viser). */
     @PluginMethod
-    public void speedCache(PluginCall call) {
-        SpeedLimits sl = SpeedLimits.get(getContext());
-        if (Boolean.TRUE.equals(call.getBoolean("clear", false))) sl.clearDisk();
-        long[] info = sl.diskInfo();
-        JSObject r = new JSObject(); r.put("tiles", info[0]); r.put("bytes", info[1]);
-        call.resolve(r);
+    public void dashData(PluginCall call) {
+        try { call.resolve(JSObject.fromJSONObject(CarData.toJson(CarData.compute(getContext())))); }
+        catch (Exception e) { call.reject(e.getMessage()); }
+    }
+
+    /** Hold skærmen tændt, mens Ride Mode vises på telefonen. */
+    @PluginMethod
+    public void keepAwake(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        Activity a = getActivity();
+        if (a != null) a.runOnUiThread(() -> {
+            if (on) a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else a.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+        call.resolve();
     }
 }

@@ -9,17 +9,42 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 
 /**
- * Tallene til Android Auto-skærmen. Appen (web-delen) gemmer et øjebliksbillede pr. køretøj
- * (kilometerstand, rækkevidde, påmindelser); her lægges kilometer fra igangværende og
+ * Tallene til Ride Mode (Android Auto og telefonen). Appen (web-delen) gemmer et øjebliksbillede
+ * pr. køretøj (kilometerstand, rækkevidde, påmindelser); her lægges kilometer fra igangværende og
  * endnu ikke hentede ture til, så tallene er levende under kørslen.
  */
 public class CarData {
     public static class Dash {
         String name = "";
-        double tripKm = -1, odo = -1, range = -1;
+        double tripKm = -1, odo = -1, range = -1, fullRange = -1;
         int service = 0;            // 0 = ok, 1 = snart (gul), 2 = overskredet (rød)
-        boolean speedLimitOn = true;
-        boolean sndOver = true, sndAhead = true, sndService = true;
+        int fuel = -1;              // -1 = ukendt, 0 = ok, 1 = lav (gul), 2 = kritisk (rød)
+        boolean hasService = false; // mindst én påmindelse med km eller dato
+        double serviceKm = Double.NaN; // km til nærmeste km-påmindelse (negativ = overskredet)
+        long serviceDays = Long.MIN_VALUE; // dage til nærmeste dato-påmindelse
+        boolean sndService = true, sndFuel = true;
+
+        /** Teksten i servicebjælken, f.eks. "Service om 300 km". */
+        String serviceText() {
+            if (!hasService) return "Ingen service planlagt";
+            boolean km = !Double.isNaN(serviceKm);
+            boolean days = serviceDays != Long.MIN_VALUE;
+            if (service == 2) {
+                if (km && serviceKm <= 0) return "Service overskredet med " + fmtInt(-serviceKm) + " km";
+                if (days && serviceDays <= 0) return serviceDays == 0 ? "Service i dag" : "Service overskredet med " + (-serviceDays) + " dage";
+                return "Service overskredet";
+            }
+            // Vis det, der er tættest på at udløse lampen (km først, hvis den er gul pga. km)
+            if (km && (service == 0 || serviceKm <= warnKmUsed)) return "Service om " + fmtInt(serviceKm) + " km";
+            if (days) return "Service om " + serviceDays + (serviceDays == 1 ? " dag" : " dage");
+            if (km) return "Service om " + fmtInt(serviceKm) + " km";
+            return "Service";
+        }
+        int warnKmUsed = 1000;
+    }
+
+    static String fmtInt(double v) {
+        return String.format(java.util.Locale.ROOT, "%,d", Math.round(Math.max(0, v))).replace(',', '.');
     }
 
     static void save(Context c, String json) { TripStore.prefs(c).edit().putString("carData", json).apply(); }
@@ -28,10 +53,11 @@ public class CarData {
         Dash d = new Dash();
         try {
             JSONObject root = new JSONObject(TripStore.prefs(c).getString("carData", "{}"));
-            d.speedLimitOn = root.optBoolean("speedLimit", true);
             JSONObject snd = root.optJSONObject("sounds");
-            if (snd != null) { d.sndOver = snd.optBoolean("over", true); d.sndAhead = snd.optBoolean("ahead", true); d.sndService = snd.optBoolean("service", true); }
+            if (snd != null) { d.sndService = snd.optBoolean("service", true); d.sndFuel = snd.optBoolean("fuel", true); }
             int warnKm = root.optInt("warnKm", 1000), warnDays = root.optInt("warnDays", 30);
+            int fuelYellow = root.optInt("fuelYellow", 50), fuelRed = root.optInt("fuelRed", 25);
+            d.warnKmUsed = warnKm;
             long updated = root.optLong("updated", 0);
             JSONArray vs = root.optJSONArray("vehicles");
             if (vs == null || vs.length() == 0) return d;
@@ -62,22 +88,42 @@ public class CarData {
             d.tripKm = mine ? activeKm : -1;
 
             if (!v.isNull("km")) d.odo = v.getDouble("km") + pendingKm + activeKm;
-            if (!v.isNull("range")) d.range = Math.max(0, v.getDouble("range") - pendingKm - activeKm);
+            if (!v.isNull("range")) {
+                d.range = Math.max(0, v.getDouble("range") - pendingKm - activeKm);
+                d.fuel = d.range <= fuelRed ? 2 : d.range <= fuelYellow ? 1 : 0;
+            }
+            if (!v.isNull("fullRange")) d.fullRange = v.optDouble("fullRange", -1);
 
             JSONArray rems = v.optJSONArray("reminders");
             if (rems != null) for (int i = 0; i < rems.length(); i++) {
                 JSONObject r = rems.getJSONObject(i);
                 if (!r.isNull("nextKm") && d.odo >= 0) {
                     double left = r.getDouble("nextKm") - d.odo;
+                    d.hasService = true;
+                    if (Double.isNaN(d.serviceKm) || left < d.serviceKm) d.serviceKm = left;
                     if (left <= 0) d.service = 2; else if (left <= warnKm) d.service = Math.max(d.service, 1);
                 }
                 String nd = r.optString("nextDate", "");
                 if (!nd.isEmpty() && !"null".equals(nd)) {
                     long days = ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(nd));
+                    d.hasService = true;
+                    if (d.serviceDays == Long.MIN_VALUE || days < d.serviceDays) d.serviceDays = days;
                     if (days <= 0) d.service = 2; else if (days <= warnDays) d.service = Math.max(d.service, 1);
                 }
             }
         } catch (Exception ignored) { }
         return d;
+    }
+
+    /** Samme tal som JSON til telefonens Ride Mode. */
+    static JSONObject toJson(Dash d) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("name", d.name);
+            o.put("tripKm", d.tripKm); o.put("odo", d.odo); o.put("range", d.range); o.put("fullRange", d.fullRange);
+            o.put("service", d.service); o.put("hasService", d.hasService); o.put("fuel", d.fuel); o.put("serviceText", d.serviceText());
+            o.put("tripActive", TripService.running);
+        } catch (Exception ignored) { }
+        return o;
     }
 }

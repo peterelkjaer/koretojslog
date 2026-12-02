@@ -1,7 +1,7 @@
 /* Motorist (tidl. Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -85,7 +85,7 @@ function fold(key, title, body, def = false, extra = '') {
 let printing = false;
 document.addEventListener('toggle', e => { const d = e.target; if (!printing && d.dataset && d.dataset.fold) { FOLDS[d.dataset.fold] = d.open; localStorage.setItem('folds', JSON.stringify(FOLDS)); } }, true);
 /* Funktioner, der kan slås fra */
-const FEATURES = [['tires', '🛞 Dæk'], ['parts', '🔩 Reservedele'], ['recurring', '📅 Faste udgifter'], ['work', '🏢 Arbejdsture'], ['seasons', '📆 Sæsonstatistik'], ['range', '⛽ Rækkevidde']];
+const FEATURES = [['tires', '🛞 Dæk'], ['parts', '🔩 Reservedele'], ['recurring', '📅 Faste udgifter'], ['work', '🏢 Arbejdsture'], ['seasons', '📆 Sæsonstatistik'], ['range', '⛽ Rækkevidde'], ['ride', '🏍️ Ride Mode']];
 const featState = () => { try { return JSON.parse(localStorage.getItem('features') || '{}'); } catch (e) { return {}; } };
 const feat = k => featState()[k] !== false;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
@@ -167,12 +167,13 @@ function pushCarData() {
     const vehicles = activeVehicles().map(v => {
       const r = fuelRange(v.id);
       return { id: v.id, name: v.name, address: (v.btAddress || '').toUpperCase(), manual: ('MANUAL-' + v.id).toUpperCase(),
-        km: currentKm(v.id), factor: v.kmFactor || 1, range: r && feat('range') ? r.range : null,
+        km: currentKm(v.id), factor: v.kmFactor || 1, range: r && feat('range') ? r.range : null, fullRange: r && feat('range') ? r.full : null,
         reminders: sortedReminders(v.id).filter(x => x.s.level !== 'unknown').map(x => ({ nextKm: x.s.nextKm, nextDate: x.s.nextDate })) };
     });
+    const lim = fuelLimits();
     const json = JSON.stringify({ updated: Date.now(), warnKm: +(localStorage.getItem('aaWarnKm') || 1000), warnDays: +(localStorage.getItem('aaWarnDays') || 30),
-      speedLimit: localStorage.getItem('aaSpeedLimit') !== '0',
-      sounds: { over: localStorage.getItem('aaSndOver') !== '0', ahead: localStorage.getItem('aaSndAhead') !== '0', service: localStorage.getItem('aaSndService') !== '0' }, vehicles });
+      fuelYellow: lim.yellow, fuelRed: lim.red,
+      sounds: { service: localStorage.getItem('aaSndService') !== '0', fuel: localStorage.getItem('aaSndFuel') !== '0' }, vehicles });
     Promise.resolve(NH.setCarData({ json })).catch(() => {});
   } catch (e) { console.warn('pushCarData', e); }
 }
@@ -915,6 +916,7 @@ function render() {
   if (render._last === location.hash) window.scrollTo(0, keepScroll); else window.scrollTo(0, 0);
   render._last = location.hash;
   renderSync();
+  const rb = document.getElementById('rideBtn'); if (rb) rb.hidden = !feat('ride') || !activeVehicles().length;
 }
 
 function storageBanner() {
@@ -1260,24 +1262,29 @@ function renderSettings() {
       <div class="chips" style="margin-top:8px">${[['auto', '⚙️ Følg enheden'], ['light', '☀️ Lyst'], ['dark', '🌙 Mørkt']].map(([k, l]) =>
         `<button class="chip ${(localStorage.getItem('theme') || 'auto') === k ? 'on' : ''}" data-act="theme" data-id="${k}">${l}</button>`).join('')}</div>
       <p class="muted small" style="margin:8px 0 0">Gælder for denne enhed. Du kan også skifte hurtigt med ☀️/🌙-knappen øverst.</p></div>
-    ${IS_NATIVE ? `<div class="card" style="margin-top:14px"><h3>🚘 Android Auto</h3>
-      <p class="muted small">Køreskærmen viser hastighed, hastighedsgrænse, tur, kilometerstand og rækkevidde for det køretøj, telefonen er forbundet til.</p>
+    <div class="card" style="margin-top:14px"><h3>🏍️ Ride Mode${IS_NATIVE ? ' og Android Auto' : ''}</h3>
+      <p class="muted small">Køreskærmen viser hastighed, kilometertal, tur, rækkevidde, servicelampe og brændstoflampe for det køretøj, du kører på${IS_NATIVE ? ' – i Android Auto og på telefonen' : ''}. Start den med <b>🏍️ Ride</b> øverst.</p>
+      <div class="lbl" style="margin:4px 0">🔧 Servicelampe – gul, når der er mindre end</div>
       <div class="fgrid">
-        <div class="f"><label class="lbl">Servicelampe: km før</label><input id="aaWarnKm" type="number" inputmode="numeric" value="${esc(localStorage.getItem('aaWarnKm') || 1000)}"></div>
-        <div class="f"><label class="lbl">Servicelampe: dage før</label><input id="aaWarnDays" type="number" inputmode="numeric" value="${esc(localStorage.getItem('aaWarnDays') || 30)}"></div>
+        <div class="f"><label class="lbl">km til service</label><input id="aaWarnKm" type="number" inputmode="numeric" value="${esc(localStorage.getItem('aaWarnKm') || 1000)}"></div>
+        <div class="f"><label class="lbl">dage til service</label><input id="aaWarnDays" type="number" inputmode="numeric" value="${esc(localStorage.getItem('aaWarnDays') || 30)}"></div>
       </div>
-      <label class="check"><input type="checkbox" id="aaSpeedLimit" ${localStorage.getItem('aaSpeedLimit') !== '0' ? 'checked' : ''}> Vis hastighedsgrænse (OpenStreetMap)</label>
-      <div class="lbl" style="margin:10px 0 4px">Lyde</div>
-      ${[['aaSndOver', '🔔 “Ding”, når fartgrænsen overskrides'], ['aaSndAhead', '🔈 “Bip”, når en ny fartgrænse kommer om 300 m'], ['aaSndService', '🔧 Servicelampe: “ding” ved gul, “biiip” ved rød (gentages hver 20. km)']].map(([k, l]) =>
+      <p class="muted small" style="margin:0 0 8px">Rød, når servicen er overskredet.</p>
+      <div class="lbl" style="margin:4px 0">⛽ Brændstoflampe – rækkevidde i km</div>
+      <div class="fgrid">
+        <div class="f"><label class="lbl">Gul under (km)</label><input id="aaFuelYellow" type="number" inputmode="numeric" value="${esc(fuelLimits().yellow)}"></div>
+        <div class="f"><label class="lbl">Rød under (km)</label><input id="aaFuelRed" type="number" inputmode="numeric" value="${esc(fuelLimits().red)}"></div>
+      </div>
+      ${feat('range') ? '' : '<p class="muted small" style="margin:0 0 8px">Brændstoflampen kræver, at <b>⛽ Rækkevidde</b> er slået til under Funktioner.</p>'}
+      ${IS_NATIVE ? `<div class="lbl" style="margin:10px 0 4px">Lyde i Android Auto</div>
+      ${[['aaSndService', '🔧 Servicelampe: “pling” ved gul, tre toner ved rød (gentages hver 20. km)'], ['aaSndFuel', '⛽ Brændstoflampe: “pling” ved gul, tre toner ved rød']].map(([k, l]) =>
         `<label class="check"><input type="checkbox" id="${k}" ${localStorage.getItem(k) !== '0' ? 'checked' : ''}> ${l}</label>`).join('')}
-      <p class="muted small" style="margin:8px 0 0">Gråt skilt = vejen har ingen registreret grænse, så den generelle grænse er anslået ud fra vejtypen. Fartgrænserne gemmes på telefonen, så kendte strækninger vises med det samme.
-        <span id="speedCache"></span></p>
       <details style="margin-top:6px"><summary class="small">Sådan får du appen frem i Android Auto</summary><ol class="small" style="margin:6px 0 0;padding-left:20px">
         <li>Åbn Android Auto-indstillingerne på telefonen (Indstillinger → søg “Android Auto”).</li>
         <li>Rul ned og tryk 10 gange på <b>Version</b>, og godkend udviklertilstand.</li>
         <li>Tryk ⋮ øverst → <b>Udviklerindstillinger</b> → slå <b>Ukendte kilder</b> til.</li>
         <li>Under <b>Tilpas startprogram</b> kan du sætte Motorist på listen.</li>
-        <li>Forbind til skærmen, og vælg Motorist i app-oversigten.</li></ol></details></div>` : ''}
+        <li>Forbind til skærmen, og vælg Motorist i app-oversigten.</li></ol></details>` : ''}</div>
     <div class="card" style="margin-top:14px"><h3>🧩 Funktioner</h3>
       <p class="muted small" style="margin-top:0">Slå det fra, du ikke bruger – så forsvinder det fra faner og menuer. Dine data bliver liggende.</p>
       ${FEATURES.map(([k, l]) => `<label class="check"><input type="checkbox" class="featChk" data-id="${k}" ${feat(k) ? 'checked' : ''}> ${l}</label>`).join('')}
@@ -1303,9 +1310,8 @@ function renderSettings() {
       <p class="muted small">Version ${APP_VERSION}${IS_NATIVE ? ' · Android-app' : ''}</p>
     </div>`, false, Drive.enabled() ? 'Google Drive forbundet' : 'Google Drive ikke forbundet')}`;
   $$('.featChk').forEach(c => c.onchange = () => { const st = featState(); st[c.dataset.id] = c.checked; localStorage.setItem('features', JSON.stringify(st)); pushCarData(); toast(c.checked ? 'Slået til' : 'Slået fra'); });
-  for (const k of ['aaWarnKm', 'aaWarnDays']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, String(Math.max(0, num(e.target.value) || 0))); pushCarData(); toast('Gemt'); };
-  for (const k of ['aaSpeedLimit', 'aaSndOver', 'aaSndAhead', 'aaSndService']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, e.target.checked ? '1' : '0'); pushCarData(); };
-  if (IS_NATIVE && NH && NH.speedCache) Promise.resolve(NH.speedCache({})).then(r => { const el = $('#speedCache'); if (el && r && r.tiles) el.innerHTML = ` Gemt: ${r.tiles} område${r.tiles > 1 ? 'r' : ''} (${fmtDec(r.bytes / 1048576, 1)} MB). <a href="#" data-act="clearSpeedCache">Ryd</a>`; }).catch(() => {});
+  for (const k of ['aaWarnKm', 'aaWarnDays', 'aaFuelYellow', 'aaFuelRed']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, String(Math.max(0, num(e.target.value) || 0))); pushCarData(); toast('Gemt'); };
+  for (const k of ['aaSndService', 'aaSndFuel']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, e.target.checked ? '1' : '0'); pushCarData(); };
   if ($('#cid')) $('#cid').onchange = e => { localStorage.setItem('clientId', e.target.value.trim()); toast('Client ID gemt'); };
   $('#imp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -1501,6 +1507,8 @@ function partForm(vid, pid) {
 }
 
 /* ---------- Rækkevidde ---------- */
+// Brændstoflampens grænser (km rækkevidde), sættes under Indstillinger → Ride Mode
+function fuelLimits() { return { yellow: +(localStorage.getItem('aaFuelYellow') || 50), red: +(localStorage.getItem('aaFuelRed') || 25) }; }
 function fuelRange(vid) {
   const v = byId('vehicles', vid); if (!v?.tankSize) return null;
   const segs = (fuelSegs().byVehicle[vid] || []).slice(-5); if (!segs.length) return null;
@@ -1511,7 +1519,8 @@ function fuelRange(vid) {
   const cur = currentKm(vid) ?? lastFull.km; const since = Math.max(0, cur - lastFull.km);
   const fuelLeft = Math.min(v.tankSize, v.tankSize - since / kml + partial);
   const range = Math.max(0, fuelLeft * kml);
-  return { range, kml, since, level: range < 50 ? 'overdue' : range < 100 ? 'soon' : 'ok', asOf: lastKmDate(vid) };
+  const lim = fuelLimits();
+  return { range, kml, since, full: v.tankSize * kml, level: range <= lim.red ? 'overdue' : range <= lim.yellow ? 'soon' : 'ok', asOf: lastKmDate(vid) };
 }
 function rangeLine(vid) {
   const r = feat('range') ? fuelRange(vid) : null; if (!r) return '';
@@ -1929,10 +1938,130 @@ function allTripsMap(vid) {
   draw('alle').catch(e => { $('#allMap', m).innerHTML = `<p class="muted small" style="padding:20px">Kortet kunne ikke indlæses (${esc(e.message)}).</p>`; });
 }
 
+/* ---------- Ride Mode på telefonen (design F "Adventure-TFT") ---------- */
+// Samme tal som Android Auto-skærmen. I Android-appen hentes de fra den native del (tur, køretøj ud fra Bluetooth);
+// i browseren beregnes de her. Hastigheden kommer fra telefonens GPS.
+const ICON_SVC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7,19l-9.1,-9.1c0.9,-2.3 0.4,-5 -1.5,-6.9 -2,-2 -5,-2.4 -7.4,-1.3L9,6 6,9 1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1c1.9,1.9 4.6,2.4 6.9,1.5l9.1,9.1c0.4,0.4 1,0.4 1.4,0l2.3,-2.3c0.5,-0.4 0.5,-1.1 0.1,-1.4z"/></svg>';
+const ICON_FUEL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.77,7.23l0.01,-0.01 -3.72,-3.72L15,4.56l2.11,2.11c-0.94,0.36 -1.61,1.26 -1.61,2.33 0,1.38 1.12,2.5 2.5,2.5 0.36,0 0.69,-0.08 1,-0.21v7.21c0,0.55 -0.45,1 -1,1s-1,-0.45 -1,-1L17,14c0,-1.1 -0.9,-2 -2,-2h-1L14,5c0,-1.1 -0.9,-2 -2,-2L6,3c-1.1,0 -2,0.9 -2,2v16h10v-7.5h1.5v5c0,1.38 1.12,2.5 2.5,2.5s2.5,-1.12 2.5,-2.5L20.5,9c0,-0.69 -0.28,-1.32 -0.73,-1.77zM12,10L6,10L6,5h6v5zM18,10c-0.55,0 -1,-0.45 -1,-1s0.45,-1 1,-1 1,0.45 1,1 -0.45,1 -1,1z"/></svg>';
+function serviceTextOf(d) {
+  if (!d.hasService) return 'Ingen service planlagt';
+  const km = d.serviceKm != null, days = d.serviceDays != null;
+  if (d.service === 2) {
+    if (km && d.serviceKm <= 0) return `Service overskredet med ${fmtNum(Math.round(-d.serviceKm))} km`;
+    if (days && d.serviceDays <= 0) return d.serviceDays === 0 ? 'Service i dag' : `Service overskredet med ${-d.serviceDays} dage`;
+    return 'Service overskredet';
+  }
+  const warnKm = +(localStorage.getItem('aaWarnKm') || 1000);
+  if (km && (d.service === 0 || d.serviceKm <= warnKm)) return `Service om ${fmtNum(Math.round(d.serviceKm))} km`;
+  if (days) return `Service om ${d.serviceDays} ${d.serviceDays === 1 ? 'dag' : 'dage'}`;
+  return `Service om ${fmtNum(Math.round(d.serviceKm))} km`;
+}
+function webDash(vid) {
+  const v = byId('vehicles', vid); const d = { name: v ? v.name : '', odo: -1, range: -1, fullRange: -1, tripKm: -1, service: 0, fuel: -1, hasService: false, serviceKm: null, serviceDays: null };
+  if (!v) return d;
+  const km = currentKm(vid); if (km != null) d.odo = km;
+  const r = feat('range') ? fuelRange(vid) : null;
+  if (r) { const lim = fuelLimits(); d.range = r.range; d.fullRange = r.full; d.fuel = r.range <= lim.red ? 2 : r.range <= lim.yellow ? 1 : 0; }
+  const warnKm = +(localStorage.getItem('aaWarnKm') || 1000), warnDays = +(localStorage.getItem('aaWarnDays') || 30);
+  for (const { s } of sortedReminders(vid)) {
+    if (s.kmLeft != null) { d.hasService = true; if (d.serviceKm == null || s.kmLeft < d.serviceKm) d.serviceKm = s.kmLeft;
+      d.service = Math.max(d.service, s.kmLeft <= 0 ? 2 : s.kmLeft <= warnKm ? 1 : 0); }
+    if (s.daysLeft != null) { d.hasService = true; if (d.serviceDays == null || s.daysLeft < d.serviceDays) d.serviceDays = s.daysLeft;
+      d.service = Math.max(d.service, s.daysLeft <= 0 ? 2 : s.daysLeft <= warnDays ? 1 : 0); }
+  }
+  d.serviceText = serviceTextOf(d);
+  return d;
+}
+const Ride = {
+  el: null, watch: null, timer: null, wake: null, speed: -1, fix: 0, last: null, meters: 0,
+  open() {
+    if (this.el) return;
+    const el = document.createElement('div'); el.className = 'ride-wrap';
+    el.innerHTML = `<div class="ride" role="dialog" aria-label="Ride Mode">
+      <div class="r-top">
+        <span class="r-lamp" id="rLampSvc" title="Servicelampe">${ICON_SVC}</span><span class="r-lamp" id="rLampFuel" title="Brændstoflampe">${ICON_FUEL}</span>
+        <button class="r-name" id="rName" data-ride="veh"></button><span class="r-grow"></span>
+        <span class="r-clock" id="rClock"></span><button class="r-close" data-close>✕ Luk</button></div>
+      <div class="r-main">
+        <div class="r-left">
+          <div class="r-sp"><b id="rSpeed">–</b><span>km/t</span></div>
+          <div class="r-scale" id="rScale">${'<i></i>'.repeat(40)}</div>
+          <div class="r-ticks"><span>0</span><span>50</span><span>100</span><span>150</span><span>200</span></div>
+        </div>
+        <div class="r-col">
+          <div class="r-box"><div class="r-l">KILOMETERTAL</div><div class="r-v"><b id="rOdo">–</b><small> km</small></div></div>
+          <div class="r-box"><div class="r-l">TUR</div><div class="r-v"><b id="rTrip">–</b><small> km</small></div></div>
+          <div class="r-box r-fuel" id="rFuelBox"><div class="r-fh"><div class="r-l">RÆKKEVIDDE</div><div class="r-v"><b id="rRange">–</b><small> km</small></div></div>
+            <div class="r-fbar"><span>E</span><div class="r-segs" id="rSegs">${'<i></i>'.repeat(10)}</div><span>F</span></div></div>
+        </div>
+      </div>
+      <div class="r-svc" id="rSvc">${ICON_SVC}<span id="rSvcText"></span></div></div>`;
+    this.el = el; this.speed = -1; this.fix = 0; this.last = null; this.meters = 0;
+    pushLayer(el);
+    el._cleanup = () => this.stop();
+    $('[data-ride="veh"]', el).onclick = () => { // kun i browseren: skift køretøj
+      if (IS_NATIVE) return; const vs = activeVehicles(); if (vs.length < 2) return;
+      const i = vs.findIndex(v => v.id === this.vid()); localStorage.setItem('rideVehicle', vs[(i + 1) % vs.length].id); this.tick();
+    };
+    if (navigator.geolocation) this.watch = navigator.geolocation.watchPosition(p => this.onPos(p), () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
+    if (IS_NATIVE && NH.keepAwake) Promise.resolve(NH.keepAwake({ on: true })).catch(() => {});
+    else if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { this.wake = w; }).catch(() => {});
+    this.tick(); this.timer = setInterval(() => this.tick(), 1000);
+  },
+  stop() {
+    clearInterval(this.timer); if (this.watch != null) navigator.geolocation.clearWatch(this.watch);
+    if (IS_NATIVE && NH.keepAwake) Promise.resolve(NH.keepAwake({ on: false })).catch(() => {});
+    if (this.wake) { this.wake.release().catch(() => {}); this.wake = null; }
+    this.el = null; this.watch = null;
+  },
+  vid() { const vs = activeVehicles(); const id = localStorage.getItem('rideVehicle'); return (vs.find(v => v.id === id) || vs[0] || {}).id; },
+  onPos(p) {
+    const c = p.coords, now = p.timestamp || Date.now();
+    let v = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : null;
+    if (this.last && (c.accuracy == null || c.accuracy < 30)) {
+      const m = distM(this.last.lat, this.last.lon, c.latitude, c.longitude), dt = (now - this.last.t) / 1000;
+      if (dt > 0 && m < 200) { this.meters += m; if (v == null) v = m / dt * 3.6; }
+    }
+    this.last = { lat: c.latitude, lon: c.longitude, t: now };
+    if (v != null) { this.speed = v; this.fix = Date.now(); }
+  },
+  async tick() {
+    const el = this.el; if (!el) return;
+    let d = null;
+    if (IS_NATIVE && NH.dashData) { try { d = await NH.dashData(); } catch (e) { d = null; } }
+    if (!d || !d.name) d = webDash(this.vid());
+    if (!this.el) return;
+    const set = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.textContent = t; };
+    const fresh = Date.now() - this.fix < 5000 && this.speed >= 0;
+    const spd = fresh ? Math.round(this.speed < 3 ? 0 : this.speed) : -1;
+    set('rSpeed', spd >= 0 ? String(spd) : '–');
+    const lit = spd > 0 ? Math.min(40, Math.round(spd / 200 * 40)) : 0;
+    $$('#rScale i', el).forEach((s, i) => s.classList.toggle('on', i < lit));
+    const nw = new Date(); set('rClock', String(nw.getHours()).padStart(2, '0') + ':' + String(nw.getMinutes()).padStart(2, '0'));
+    set('rName', d.name || '');
+    set('rOdo', d.odo >= 0 ? fmtNum(Math.floor(d.odo)) : '–');
+    const trip = d.tripKm >= 0 ? d.tripKm : this.meters / 1000;
+    set('rTrip', fmtDec(trip, 1));
+    set('rRange', d.range >= 0 ? fmtNum(Math.round(d.range / 5) * 5) : '–');
+    const lvl = ['ok', 'soon', 'bad'];
+    const fb = $('#rFuelBox', el); fb.dataset.l = d.fuel >= 0 ? lvl[d.fuel] : '';
+    const full = d.fullRange > 0 ? d.fullRange : Math.max(d.range, 1);
+    const flit = d.range >= 0 ? Math.max(d.range > 0 ? 1 : 0, Math.ceil(Math.min(1, d.range / full) * 10)) : 0;
+    $$('#rSegs i', el).forEach((s, i) => s.classList.toggle('on', i < flit));
+    $('#rLampFuel', el).dataset.l = d.fuel >= 1 ? lvl[d.fuel] : '';
+    $('#rLampSvc', el).dataset.l = d.hasService ? lvl[d.service] : '';
+    $('#rSvc', el).dataset.l = d.hasService ? lvl[d.service] : '';
+    set('rSvcText', d.serviceText || serviceTextOf(d));
+  }
+};
+function distM(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
+
 /* ---------- Handlinger ---------- */
 function doPrint() {
   printing = true; $$('details.fold').forEach(d => { d.dataset.wasOpen = d.open ? '1' : ''; d.open = true; });
-  setTimeout(() => { $$('details.fold').forEach(d => { d.open = d.dataset.wasOpen === '1'; }); printing = false; }, 1500);
+  // Udskrifter skal altid have hvid baggrund: skift midlertidigt til lyst tema (print-CSS'en sikrer det også)
+  const html = document.documentElement, wasTheme = html.dataset.theme; html.dataset.theme = 'light';
+  setTimeout(() => { $$('details.fold').forEach(d => { d.open = d.dataset.wasOpen === '1'; }); printing = false; html.dataset.theme = wasTheme; }, IS_NATIVE ? 4000 : 1500);
   if (IS_NATIVE) return NH.print({ name: 'Motorist ' + today() }).catch(e => toast(e.message));
   window.print();
 }
@@ -1959,7 +2088,6 @@ const ACT = {
   exportCsv: () => exportCsv(),
   addPlace: () => placeForm(), editPlace: d => placeForm(d.id), retagWork: () => retagWork(),
   workYear: d => { rf.workYear = d.id; render(); }, exportWorkCsv: d => exportWorkCsv(d.id),
-  clearSpeedCache: async () => { if (!confirm('Slette de gemte fartgrænser? De hentes igen, næste gang du kører.')) return; await NH.speedCache({ clear: true }); render(); toast('Ryddet'); },
   addRecurring: d => recurringForm(d.id), editRecurring: d => recurringForm(null, d.id),
   addTire: d => tireForm(d.id), editTire: d => tireForm(null, d.id), changeTire: d => { const t = byId('tires', d.id); tireForm(t.vehicleId, null, t); },
   addPart: d => partForm(d.id), editPart: d => partForm(null, d.id),
@@ -1971,6 +2099,7 @@ const ACT = {
   theme: d => { setTheme(d.id); render(); },
   toggleTheme: () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); if (currentRoute().name === 'settings') render(); },
   print: () => doPrint(),
+  ride: () => Ride.open(),
   connect: () => connectDrive(),
   syncNow: () => (Drive.hasToken() || IS_NATIVE) ? Sync.run().then(render) : connectDrive(),
   syncPill: () => { if (Sync.state === 'auth') connectDrive(); else if (Sync.state === 'local') location.hash = '#/settings'; else Sync.run().then(render); },

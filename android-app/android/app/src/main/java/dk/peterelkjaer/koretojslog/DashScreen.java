@@ -4,6 +4,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.location.Location;
@@ -22,6 +23,7 @@ import androidx.car.app.model.ActionStrip;
 import androidx.car.app.model.Template;
 import androidx.car.app.navigation.model.NavigationTemplate;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.res.ResourcesCompat;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 
@@ -32,13 +34,22 @@ import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.Priority;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 
 /**
- * Køreskærmen i Android Auto: stor hastighed, hastighedsgrænse, tur-km, kilometerstand,
- * rækkevidde og en servicelampe. Tegnes direkte på skærmen (navigationsapp-skabelon).
+ * Ride Mode i Android Auto, design F "Adventure-TFT": statuslinje med lamper og ur, stor hastighed
+ * med fartskala, felter med kilometertal, tur og rækkevidde og en servicebjælke i bunden.
+ * Tegnes direkte på skærmen (navigationsapp-skabelon), så hastigheden opdateres live.
  */
 public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecycleObserver {
+    // Farver fra design F
+    static final int BG = Color.rgb(16, 20, 26), PANEL = Color.rgb(24, 30, 38), LINE = Color.rgb(37, 44, 54),
+        SEG_OFF = Color.rgb(42, 49, 59), DIM = Color.rgb(167, 176, 188), TEXT = Color.rgb(241, 244, 248),
+        ORANGE = Color.rgb(255, 122, 26), GREEN = Color.rgb(61, 220, 132), YELLOW = Color.rgb(245, 197, 24), RED = Color.rgb(255, 107, 95),
+        GREEN_BG = Color.rgb(20, 48, 31), YELLOW_BG = Color.rgb(51, 41, 13), RED_BG = Color.rgb(58, 20, 20), LAMP_OFF = Color.rgb(27, 33, 42), ICON_OFF = Color.rgb(77, 87, 100);
+
     private Surface surface;
     private int width, height;
     private Rect visible;
@@ -48,12 +59,15 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     private LocationCallback callback;
     private float speedKmh = -1;
     private long lastFix = 0;
-    private final SpeedLimits limits;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Typeface bold, semi;
+    private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.ROOT);
 
     public DashScreen(@NonNull CarContext carContext) {
         super(carContext);
-        limits = SpeedLimits.get(carContext);
+        Typeface b = null, s = null;
+        try { b = ResourcesCompat.getFont(carContext, R.font.chakra_petch_bold); s = ResourcesCompat.getFont(carContext, R.font.chakra_petch_semibold); } catch (Exception ignored) { }
+        bold = b != null ? b : Typeface.DEFAULT_BOLD; semi = s != null ? s : Typeface.DEFAULT;
         getLifecycle().addObserver(this);
         carContext.getCarService(AppManager.class).setSurfaceCallback(this);
     }
@@ -78,7 +92,6 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
                 speedKmh = l.hasSpeed() ? l.getSpeed() * 3.6f : -1; lastFix = System.currentTimeMillis();
                 if (lastLoc != null && (!l.hasAccuracy() || l.getAccuracy() < 30)) { float m = lastLoc.distanceTo(l); if (m < 200) sessionMeters += m; }
                 lastLoc = l;
-                limits.onLocation(l);
             }
         };
         try { fused.requestLocationUpdates(req, callback, Looper.getMainLooper()); } catch (SecurityException ignored) { }
@@ -100,170 +113,176 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         try { render(c); } finally { s.unlockCanvasAndPost(c); }
     }
 
-    private static String fmt(double v, int dec) {
+    static String fmt(double v, int dec) {
         String f = String.format(Locale.ROOT, "%,." + dec + "f", v);
         return f.replace(',', 'X').replace('.', ',').replace('X', '.');
     }
 
-    // ---- lyde ----
+    // ---- lyde: lyd 4 (pling) ved gul lampe, lyd 9 (tre toner) ved rød ----
     private Location lastLoc;
     private double sessionMeters = 0, alarmAt = -1;
-    private int prevService = 0, overTicks = 0, overLimit = -1;
-    private boolean overFired = false;
-    private long lastAheadKey = 0;
+    private int prevService = 0, prevFuel = 0;
 
-    private void evaluateSounds(CarData.Dash d, SpeedLimits.Result r) {
-        boolean fresh = System.currentTimeMillis() - lastFix < 5000 && speedKmh >= 0;
-        // Fartgrænse overskredet (kun registrerede grænser, ikke anslåede)
-        if (r.limit > 0 && !r.est && fresh && speedKmh > r.limit + 3) {
-            if (r.limit != overLimit) { overFired = false; overLimit = r.limit; }
-            if (++overTicks >= 2 && !overFired) { overFired = true; if (d.sndOver) Sounds.ding(getCarContext()); }
-        } else {
-            overTicks = 0;
-            if (r.limit <= 0 || !fresh || speedKmh <= r.limit) { overFired = false; overLimit = -1; }
-        }
-        // Ny grænse forude
-        if (r.ahead > 0 && r.aheadKey != lastAheadKey) { lastAheadKey = r.aheadKey; if (d.sndAhead && d.speedLimitOn) Sounds.bip(getCarContext()); }
-        if (r.ahead <= 0) lastAheadKey = 0;
-        // Service: gul = ding én gang, rød = biiip og igen for hver 20 km
-        if (d.service == 1 && prevService == 0 && d.sndService) Sounds.ding(getCarContext());
+    private void evaluateSounds(CarData.Dash d) {
+        // Service: gul = pling én gang, rød = tre toner og igen for hver 20 km
+        if (d.service == 1 && prevService == 0 && d.sndService) Sounds.pling(getCarContext());
         if (d.service == 2) {
             if (prevService != 2 || (alarmAt >= 0 && sessionMeters - alarmAt >= 20_000)) {
-                alarmAt = sessionMeters; if (d.sndService) Sounds.alarm(getCarContext());
+                alarmAt = sessionMeters; if (d.sndService) Sounds.chime(getCarContext());
             }
         } else alarmAt = -1;
         prevService = d.service;
+        // Brændstof: én lyd, når lampen skifter til gul eller rød
+        int f = Math.max(0, d.fuel);
+        if (f > prevFuel && d.sndFuel) { if (f == 2) Sounds.chime(getCarContext()); else Sounds.pling(getCarContext()); }
+        prevFuel = f;
     }
 
+    private static int lampColor(int level) { return level == 2 ? RED : level == 1 ? YELLOW : GREEN; }
+    private static int lampBg(int level) { return level == 2 ? RED_BG : level == 1 ? YELLOW_BG : GREEN_BG; }
+
     private void render(Canvas c) {
-        drawBackground(c);
+        c.drawColor(BG);
         Rect a = visible != null && !visible.isEmpty() ? visible : new Rect(0, 0, width, height);
         int aw = a.width(), ah = a.height();
         if (aw <= 0 || ah <= 0) return;
         CarData.Dash d = CarData.compute(getCarContext());
-        SpeedLimits.Result r = d.speedLimitOn ? limits.current() : new SpeedLimits.Result();
-        evaluateSounds(d, r);
-        float unit = Math.min(ah, aw / 1.6f), pad = unit * 0.04f;
-
-        // ---- Lamperækken øverst til venstre (plads til flere lamper med tiden) ----
-        float lampH = unit * 0.15f, lx = a.left + pad;
-        if (d.service > 0) lx = drawLamp(c, lx, a.top + pad, unit, R.drawable.ic_service, "Service",
-            d.service == 2 ? Color.rgb(226, 75, 74) : Color.rgb(239, 159, 39));
-
-        // ---- Bunden: tur, km-stand, rækkevidde ----
-        float bottomH = unit * 0.30f, lineY = a.bottom - bottomH;
+        evaluateSounds(d);
+        float u = Math.min(ah / 480f, aw / 800f);           // én enhed = 1 px i designets 800×480
+        float pad = 16 * u, L = a.left + pad, RT = a.right - pad, T = a.top + 14 * u, B = a.bottom - 14 * u;
         p.setStyle(Paint.Style.FILL);
-        p.setColor(Color.rgb(48, 48, 48)); p.setStrokeWidth(2); c.drawLine(a.left + pad, lineY, a.right - pad, lineY, p);
-        String[] labels = {"Tur", "Km-stand", "Rækkevidde"};
-        String[] vals = {
-            d.tripKm >= 0 ? fmt(d.tripKm, 1) + " km" : "–",
-            d.odo >= 0 ? fmt(Math.floor(d.odo), 0) : "–",
-            d.range >= 0 ? fmt(Math.round(d.range / 5.0) * 5, 0) + " km" : "–"
-        };
-        p.setTextAlign(Paint.Align.CENTER);
-        float colW = aw / 3f - pad;
-        for (int i = 0; i < 3; i++) {
-            float cx = a.left + aw * (i * 2 + 1) / 6f;
-            p.setTypeface(Typeface.DEFAULT); p.setTextSize(unit * 0.065f); p.setColor(Color.rgb(160, 160, 160));
-            c.drawText(labels[i], cx, lineY + bottomH * 0.33f, p);
-            p.setTypeface(Typeface.DEFAULT_BOLD); p.setColor(Color.WHITE);
-            fit(vals[i], unit * 0.12f, colW);
-            c.drawText(vals[i], cx, lineY + bottomH * 0.82f, p);
-        }
 
-        // ---- Midten: stor hastighed og skilt i samme højde ----
-        float top = a.top + lampH + pad * 0.5f, midH = lineY - top;
+        // ---- Statuslinje: lamper til venstre, ur til højre ----
+        float barH = 34 * u, lampW = 40 * u;
+        RectF lamp = new RectF(L, T, L + lampW, T + barH);
+        if (!d.hasService) drawLamp(c, lamp, R.drawable.ic_service, LAMP_OFF, ICON_OFF, u);
+        else if (d.service == 0) drawLamp(c, lamp, R.drawable.ic_service, GREEN_BG, GREEN, u);
+        else drawLamp(c, lamp, R.drawable.ic_service, lampColor(d.service), BG, u);
+        lamp.offset(lampW + 10 * u, 0);
+        if (d.fuel >= 1) drawLamp(c, lamp, R.drawable.ic_fuel, lampColor(d.fuel), BG, u);
+        else drawLamp(c, lamp, R.drawable.ic_fuel, LAMP_OFF, ICON_OFF, u);
+        p.setTypeface(semi); p.setTextSize(24 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.RIGHT);
+        c.drawText(clock.format(new Date()), RT, T + barH / 2 + 24 * u * 0.36f, p);
+        float lineY = T + barH + 8 * u;
+        p.setColor(LINE); p.setStrokeWidth(Math.max(1, u)); c.drawLine(L, lineY, RT, lineY, p);
+
+        // ---- Servicebjælke i bunden ----
+        float svcH = 50 * u;
+        RectF svc = new RectF(L, B - svcH, RT, B);
+        int sc = d.hasService ? lampColor(d.service) : DIM;
+        p.setColor(d.hasService ? lampBg(d.service) : PANEL); c.drawRoundRect(svc, 10 * u, 10 * u, p);
+        String st = d.serviceText();
+        p.setTypeface(bold); fit(st, 24 * u, svc.width() - 80 * u);
+        float tw = p.measureText(st), isz = 26 * u, gx = svc.centerX() - (tw + isz + 12 * u) / 2;
+        icon(c, R.drawable.ic_service, gx, svc.centerY() - isz / 2, isz, sc);
+        p.setColor(sc); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText(st, gx + isz + 12 * u, svc.centerY() + p.getTextSize() * 0.36f, p);
+
+        // ---- Hovedområdet ----
+        float mt = lineY + 12 * u, mb = svc.top - 12 * u, mh = mb - mt;
+        float colW = Math.min(aw * 0.42f, Math.max(290 * u, aw * 0.36f));
+        float colL = RT - colW;
+
+        // Højre kolonne: kilometertal, tur, rækkevidde
+        float gap = 10 * u, unitH = (mh - 2 * gap) / 3.3f;
+        RectF b1 = new RectF(colL, mt, RT, mt + unitH), b2 = new RectF(colL, b1.bottom + gap, RT, b1.bottom + gap + unitH),
+            b3 = new RectF(colL, b2.bottom + gap, RT, mb);
+        valueBox(c, b1, "KILOMETERTAL", d.odo >= 0 ? fmt(Math.floor(d.odo), 0) : "–", "km", ORANGE, TEXT, u);
+        valueBox(c, b2, "TUR", d.tripKm >= 0 ? fmt(d.tripKm, 1) : "–", "km", ORANGE, TEXT, u);
+        int fc = d.fuel >= 1 ? lampColor(d.fuel) : TEXT;
+        drawRangeBox(c, b3, d, d.fuel >= 1 ? fc : ORANGE, fc, u);
+
+        // Venstre: hastighed, km/t og fartskala
+        float lL = L, lR = colL - 20 * u, lw = lR - lL;
         boolean fresh = System.currentTimeMillis() - lastFix < 5000 && speedKmh >= 0;
-        String sp = fresh ? String.valueOf(Math.round(speedKmh < 3 ? 0 : speedKmh)) : "–";
-        float S = Math.min(unit * 0.60f, (midH - unit * 0.10f) / 0.74f);
-        boolean showSign = r.limit > 0;
-        p.setTypeface(Typeface.DEFAULT_BOLD);
-        for (int k = 0; k < 6; k++) {
-            p.setTextSize(S);
-            float w = Math.max(p.measureText(sp), p.measureText("188"));
-            float D = S * 0.72f * 1.2f;
-            float g = w + (showSign || r.ahead > 0 ? unit * 0.10f + D : 0) + (showSign && r.ahead > 0 ? D * 0.30f : 0);
-            if (g <= aw - 2 * pad) break;
-            S *= 0.92f;
-        }
+        int spd = fresh ? Math.round(speedKmh < 3 ? 0 : speedKmh) : -1;
+        String sp = spd >= 0 ? String.valueOf(spd) : "–";
+        float scaleH = 20 * u, labelsH = 22 * u, below = 14 * u + scaleH + 8 * u + labelsH;
+        p.setTypeface(bold);
+        float S = Math.min(170 * u, (mh - below) / 0.82f);
         p.setTextSize(S);
-        float speedW = Math.max(p.measureText(sp), p.measureText("188"));
-        float digitH = S * 0.72f, R2 = digitH * 1.2f / 2f;
-        boolean anySign = showSign || r.ahead > 0;
-        float groupW = speedW + (anySign ? unit * 0.10f + R2 * 2 : 0) + (showSign && r.ahead > 0 ? R2 * 0.6f : 0);
-        float sx = a.left + aw / 2f - groupW / 2f + speedW / 2f;
-        float baseY = top + (midH - unit * 0.10f) / 2f + digitH / 2f;
-        boolean over = r.limit > 0 && !r.est && fresh && speedKmh > r.limit + 3;
-        p.setTextAlign(Paint.Align.CENTER);
-        p.setColor(over ? Color.rgb(240, 120, 120) : Color.WHITE);
-        c.drawText(sp, sx, baseY, p);
-        p.setColor(Color.rgb(160, 160, 160)); p.setTypeface(Typeface.DEFAULT); p.setTextSize(unit * 0.07f);
-        c.drawText("km/t", sx, baseY + unit * 0.09f, p);
-
-        float cx = sx + speedW / 2f + unit * 0.10f + R2, cy = baseY - digitH / 2f;
-        if (showSign) {
-            if (r.est) sign(c, cx, cy, R2, r.limit, Color.rgb(58, 58, 58), Color.rgb(140, 140, 140), Color.rgb(205, 205, 205));
-            else sign(c, cx, cy, R2, r.limit, Color.WHITE, Color.rgb(214, 44, 44), Color.rgb(17, 17, 17));
+        float unitW;
+        { p.setTypeface(semi); p.setTextSize(28 * u); unitW = p.measureText("km/t") + 12 * u; p.setTypeface(bold); }
+        float numW = Math.max(p.measureText(sp), p.measureText("188"));
+        if (numW + unitW > lw) { S *= lw / (numW + unitW); p.setTextSize(S); numW = Math.max(p.measureText(sp), p.measureText("188")); }
+        float blockH = S * 0.72f + below;
+        float base = mt + (mh - blockH) / 2 + S * 0.72f;
+        float gx2 = lL + (lw - numW - unitW) / 2;
+        p.setColor(TEXT); p.setTextAlign(Paint.Align.RIGHT);
+        c.drawText(sp, gx2 + numW, base, p);
+        p.setTypeface(semi); p.setTextSize(28 * u); p.setColor(ORANGE); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("km/t", gx2 + numW + 12 * u, base - 6 * u, p);
+        // Fartskala 0–200 i 40 segmenter
+        float sy = base + 14 * u; int n = 40; float sg = 3 * u, segW = (lw - sg * (n - 1)) / n;
+        int lit = spd > 0 ? Math.min(n, Math.round(spd / 200f * n)) : 0;
+        for (int i = 0; i < n; i++) {
+            p.setColor(i < lit ? ORANGE : LINE);
+            float x = lL + i * (segW + sg);
+            c.drawRect(x, sy, x + segW, sy + scaleH, p);
         }
-        if (r.ahead > 0) {
-            float rr = R2 * 0.55f;
-            float ax = showSign ? cx + R2 * 1.0f : cx, ay = showSign ? cy - R2 * 0.95f : cy;
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(18, 18, 18)); c.drawCircle(ax, ay, rr * 1.12f, p);
-            sign(c, ax, ay, rr, r.ahead, Color.WHITE, Color.rgb(135, 135, 135), Color.rgb(17, 17, 17));
+        p.setTypeface(semi); p.setTextSize(16 * u); p.setColor(DIM);
+        String[] lbl = {"0", "50", "100", "150", "200"};
+        for (int i = 0; i < 5; i++) {
+            p.setTextAlign(i == 0 ? Paint.Align.LEFT : i == 4 ? Paint.Align.RIGHT : Paint.Align.CENTER);
+            c.drawText(lbl[i], lL + lw * i / 4f, sy + scaleH + 8 * u + 16 * u, p);
         }
     }
 
-    // ---- Baggrund "Dæmpede bølger" (forslag E) ----
-    private android.graphics.Bitmap bg;
-    private final Paint bgPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-
-    private void drawBackground(Canvas c) {
-        int w = c.getWidth(), h = c.getHeight();
-        if (bg == null || bg.getWidth() != Math.max(1, w / 4) || bg.getHeight() != Math.max(1, h / 4)) bg = waves(Math.max(1, w / 4), Math.max(1, h / 4));
-        c.drawBitmap(bg, null, new Rect(0, 0, w, h), bgPaint);
+    private void valueBox(Canvas c, RectF b, String label, String value, String unit, int stripe, int valColor, float u) {
+        p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
+        p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
+        float x = b.left + 16 * u, inner = b.width() - 32 * u;
+        float valS = Math.min(38 * u, (b.height() - 16 * u) * 0.62f), labS = Math.min(16 * u, valS * 0.45f);
+        float total = labS + 4 * u + valS * 0.75f, top = b.top + (b.height() - total) / 2;
+        p.setTypeface(semi); p.setTextSize(labS); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
+        c.drawText(label, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
+        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor);
+        float vw = p.measureText(value); p.setTypeface(semi); p.setTextSize(valS * 0.47f); float uw = p.measureText(" " + unit);
+        if (vw + uw > inner) { float k = inner / (vw + uw); valS *= k; vw *= k; uw *= k; }
+        float vy = top + labS + 4 * u + valS * 0.75f;
+        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(value, x, vy, p);
+        p.setTypeface(semi); p.setTextSize(valS * 0.47f); p.setColor(DIM); c.drawText(" " + unit, x + vw, vy, p);
     }
 
-    /** Bløde grå bølger (samme opskrift som designforslaget), beregnet i lav opløsning og skaleret blødt op. */
-    static android.graphics.Bitmap waves(int w, int h) {
-        double[][] bands = {{120, 80, 1700, 1.2, 110, 1.0}, {400, 70, 1700, 2.8, 100, 0.8}};
-        int[] px = new int[w * h];
-        for (int y = 0; y < h; y++) {
-            double Y = y * 430.0 / h;
-            for (int x = 0; x < w; x++) {
-                double X = x * 800.0 / w, v = 8;
-                for (double[] b : bands) {
-                    double cY = b[0] + b[1] * Math.sin(2 * Math.PI * X / b[2] + b[3]);
-                    double d = (Y - cY) / b[4];
-                    double rib = d < 0 ? Math.exp(-(d * 1.8) * (d * 1.8)) : Math.exp(-(d * 0.7) * (d * 0.7));
-                    double sn = Math.sin(2 * Math.PI * X / (b[2] * 1.3) + b[3] + 1);
-                    rib *= 0.55 + 0.45 * sn * sn;
-                    v = Math.max(v, 8 + b[5] * 59 * rib);
-                }
-                int g = (int) Math.round(v), bl = (int) Math.min(255, Math.round(v * 1.02));
-                px[y * w + x] = Color.rgb(g, g, bl);
-            }
+    private void drawRangeBox(Canvas c, RectF b, CarData.Dash d, int stripe, int valColor, float u) {
+        p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
+        p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
+        float x = b.left + 16 * u, r = b.right - 16 * u;
+        float barH = 14 * u, valS = Math.min(34 * u, (b.height() - barH - 24 * u) * 0.9f);
+        float total = valS * 0.75f + 10 * u + barH, top = b.top + (b.height() - total) / 2, vy = top + valS * 0.75f;
+        p.setTypeface(semi); p.setTextSize(Math.min(16 * u, valS * 0.5f)); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
+        c.drawText("RÆKKEVIDDE", x, vy, p); p.setLetterSpacing(0);
+        String v = d.range >= 0 ? fmt(Math.round(d.range / 5.0) * 5, 0) : "–";
+        p.setTypeface(semi); p.setTextSize(valS * 0.53f); float uw = p.measureText(" km");
+        p.setColor(DIM); p.setTextAlign(Paint.Align.RIGHT); c.drawText(" km", r, vy, p);
+        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, r - uw, vy, p);
+        // E [10 segmenter] F
+        float sy = vy + 10 * u;
+        p.setTypeface(semi); p.setTextSize(15 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("E", x, sy + barH * 0.85f, p);
+        float ew = p.measureText("E") + 6 * u; p.setTextAlign(Paint.Align.RIGHT); c.drawText("F", r, sy + barH * 0.85f, p);
+        float fw = p.measureText("F") + 6 * u;
+        int n = 10; float sg = 3 * u, sx = x + ew, sw = (r - fw - sx - sg * (n - 1)) / n;
+        int lit = 0;
+        if (d.range >= 0) {
+            double full = d.fullRange > 0 ? d.fullRange : Math.max(d.range, 1);
+            lit = (int) Math.ceil(Math.min(1, d.range / full) * n);
+            if (d.range > 0) lit = Math.max(1, lit);
         }
-        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        int on = d.fuel >= 1 ? lampColor(d.fuel) : TEXT;
+        for (int i = 0; i < n; i++) { p.setColor(i < lit ? on : SEG_OFF); float xx = sx + i * (sw + sg); c.drawRect(xx, sy, xx + sw, sy + barH, p); }
     }
 
-    private void sign(Canvas c, float cx, float cy, float rad, int limit, int fill, int ring, int text) {
-        p.setStyle(Paint.Style.FILL); p.setColor(fill); c.drawCircle(cx, cy, rad, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(rad * 0.2f); p.setColor(ring);
-        c.drawCircle(cx, cy, rad - rad * 0.1f, p);
-        p.setStyle(Paint.Style.FILL); p.setColor(text); p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextAlign(Paint.Align.CENTER);
-        p.setTextSize(rad * (limit >= 100 ? 0.72f : 0.95f));
-        c.drawText(String.valueOf(limit), cx, cy + p.getTextSize() * 0.36f, p);
+    private void drawLamp(Canvas c, RectF r, int icon, int bg, int fg, float u) {
+        p.setColor(bg); c.drawRoundRect(r, 7 * u, 7 * u, p);
+        float isz = 22 * u;
+        icon(c, icon, r.centerX() - isz / 2, r.centerY() - isz / 2, isz, fg);
     }
 
-    /** Tegner en lampe (ikon + kort ord) og returnerer x til den næste. */
-    private float drawLamp(Canvas c, float x, float y, float unit, int icon, String word, int col) {
-        float isz = unit * 0.12f;
-        Drawable ic = ContextCompat.getDrawable(getCarContext(), icon);
-        if (ic != null) { ic = ic.mutate(); ic.setTint(col); ic.setBounds((int) x, (int) y, (int) (x + isz), (int) (y + isz)); ic.draw(c); }
-        p.setStyle(Paint.Style.FILL); p.setColor(col); p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextSize(unit * 0.09f); p.setTextAlign(Paint.Align.LEFT);
-        float tx = x + isz + unit * 0.02f;
-        c.drawText(word, tx, y + isz * 0.5f + unit * 0.09f * 0.36f, p);
-        return tx + p.measureText(word) + unit * 0.06f;
+    private void icon(Canvas c, int res, float x, float y, float size, int col) {
+        Drawable ic = ContextCompat.getDrawable(getCarContext(), res);
+        if (ic == null) return;
+        ic = ic.mutate(); ic.setTint(col); ic.setBounds((int) x, (int) y, (int) (x + size), (int) (y + size)); ic.draw(c);
     }
 
     private void fit(String s, float size, float maxW) {
