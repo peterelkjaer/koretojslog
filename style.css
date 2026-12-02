@@ -267,7 +267,7 @@ details.fold > .fold-b { padding-top: 10px; }
 .r-lamp[data-l="ok"] { background: #14301f; color: var(--g); }
 .r-lamp[data-l="soon"] { background: var(--y); color: #10141a; }
 .r-lamp[data-l="bad"] { background: var(--r); color: #10141a; }
-.r-name { font: inherit; background: none; border: 0; color: var(--dim); font-size: 1rem; padding: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-name { font: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: #f1f4f8; font-size: 1rem; min-height: 44px; padding: 0 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .r-grow { flex: 1; }
 .r-clock { font-size: 1.5rem; color: var(--dim); }
 .r-close { font: inherit; font-size: 1rem; color: #f1f4f8; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 14px; cursor: pointer; white-space: nowrap; flex: none; }
@@ -315,3 +315,6 @@ details.fold > .fold-b { padding-top: 10px; }
   .r-svc { height: 44px; font-size: 1.2rem; }
   .r-scale { margin-top: 8px; height: 16px; }
 }
+.r-name { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; }
+.r-name #rName { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.r-caret { flex: none; }
