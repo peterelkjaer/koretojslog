@@ -1,7 +1,7 @@
 /* Motorist (tidl. Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.1.1';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -1957,7 +1957,7 @@ function serviceTextOf(d) {
   return `Service om ${fmtNum(Math.round(d.serviceKm))} km`;
 }
 function webDash(vid) {
-  const v = byId('vehicles', vid); const d = { name: v ? v.name : '', odo: -1, range: -1, fullRange: -1, tripKm: -1, service: 0, fuel: -1, hasService: false, serviceKm: null, serviceDays: null };
+  const v = byId('vehicles', vid); const d = { id: vid, name: v ? v.name : '', odo: -1, range: -1, fullRange: -1, tripKm: -1, service: 0, fuel: -1, hasService: false, serviceKm: null, serviceDays: null };
   if (!v) return d;
   const km = currentKm(vid); if (km != null) d.odo = km;
   const r = feat('range') ? fuelRange(vid) : null;
@@ -1980,7 +1980,7 @@ const Ride = {
     el.innerHTML = `<div class="ride" role="dialog" aria-label="Ride Mode">
       <div class="r-top">
         <span class="r-lamp" id="rLampSvc" title="Servicelampe">${ICON_SVC}</span><span class="r-lamp" id="rLampFuel" title="Brændstoflampe">${ICON_FUEL}</span>
-        <button class="r-name" id="rName" data-ride="veh"></button><span class="r-grow"></span>
+        <button class="r-name" data-ride="veh" title="Skift køretøj"><span id="rName"></span><span class="r-caret">▾</span></button><span class="r-grow"></span>
         <span class="r-clock" id="rClock"></span><button class="r-close" data-close>✕ Luk</button></div>
       <div class="r-main">
         <div class="r-left">
@@ -1996,12 +1996,16 @@ const Ride = {
         </div>
       </div>
       <div class="r-svc" id="rSvc">${ICON_SVC}<span id="rSvcText"></span></div></div>`;
-    this.el = el; this.speed = -1; this.fix = 0; this.last = null; this.meters = 0;
+    this.el = el; this.speed = -1; this.fix = 0; this.last = null; this.meters = 0; this.pick = null; this.shownId = null; this.tripActive = false;
     pushLayer(el);
     el._cleanup = () => this.stop();
-    $('[data-ride="veh"]', el).onclick = () => { // kun i browseren: skift køretøj
-      if (IS_NATIVE) return; const vs = activeVehicles(); if (vs.length < 2) return;
-      const i = vs.findIndex(v => v.id === this.vid()); localStorage.setItem('rideVehicle', vs[(i + 1) % vs.length].id); this.tick();
+    $('[data-ride="veh"]', el).onclick = () => { // tryk på navnet = næste køretøj
+      const vs = activeVehicles(); if (vs.length < 2) return toast('Du har kun ét køretøj');
+      if (this.tripActive) return toast('Køretøjet følger turen, der logges nu (Bluetooth)');
+      const i = vs.findIndex(v => v.id === (this.shownId || this.vid()));
+      this.pick = vs[(i + 1) % vs.length].id;
+      if (!IS_NATIVE) localStorage.setItem('rideVehicle', this.pick);
+      this.tick();
     };
     if (navigator.geolocation) this.watch = navigator.geolocation.watchPosition(p => this.onPos(p), () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
     if (IS_NATIVE && NH.keepAwake) Promise.resolve(NH.keepAwake({ on: true })).catch(() => {});
@@ -2028,8 +2032,9 @@ const Ride = {
   async tick() {
     const el = this.el; if (!el) return;
     let d = null;
-    if (IS_NATIVE && NH.dashData) { try { d = await NH.dashData(); } catch (e) { d = null; } }
-    if (!d || !d.name) d = webDash(this.vid());
+    if (IS_NATIVE && NH.dashData) { try { d = await NH.dashData({ vehicleId: this.pick || null }); } catch (e) { d = null; } }
+    if (!d || !d.name) d = webDash(this.pick || this.vid());
+    this.shownId = d.id || null; this.tripActive = !!d.tripActive;
     if (!this.el) return;
     const set = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.textContent = t; };
     const fresh = Date.now() - this.fix < 5000 && this.speed >= 0;

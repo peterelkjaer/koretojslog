@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit;
  */
 public class CarData {
     public static class Dash {
-        String name = "";
+        String name = "", id = "";
         double tripKm = -1, odo = -1, range = -1, fullRange = -1;
         int service = 0;            // 0 = ok, 1 = snart (gul), 2 = overskredet (rød)
         int fuel = -1;              // -1 = ukendt, 0 = ok, 1 = lav (gul), 2 = kritisk (rød)
@@ -49,7 +49,10 @@ public class CarData {
 
     static void save(Context c, String json) { TripStore.prefs(c).edit().putString("carData", json).apply(); }
 
-    static Dash compute(Context c) {
+    static Dash compute(Context c) { return compute(c, null); }
+
+    /** pickId = køretøj valgt på telefonens Ride Mode. Kører der en tur, vinder turens køretøj (Bluetooth). */
+    static Dash compute(Context c, String pickId) {
         Dash d = new Dash();
         try {
             JSONObject root = new JSONObject(TripStore.prefs(c).getString("carData", "{}"));
@@ -64,12 +67,15 @@ public class CarData {
 
             String addr = TripService.running ? TripService.activeAddress : TripStore.prefs(c).getString("lastAddress", null);
             JSONObject v = null;
+            if (pickId != null && !TripService.running) addr = null;
             for (int i = 0; i < vs.length() && addr != null; i++) {
                 JSONObject x = vs.getJSONObject(i);
                 if (addr.equalsIgnoreCase(x.optString("address")) || addr.equalsIgnoreCase(x.optString("manual"))) { v = x; break; }
             }
+            if (pickId != null && !TripService.running)
+                for (int i = 0; i < vs.length(); i++) if (pickId.equals(vs.getJSONObject(i).optString("id"))) { v = vs.getJSONObject(i); break; }
             if (v == null) v = vs.getJSONObject(0);
-            d.name = v.optString("name");
+            d.name = v.optString("name"); d.id = v.optString("id");
             double factor = v.optDouble("factor", 1);
             String vAddr = v.optString("address"), vManual = v.optString("manual");
 
@@ -119,7 +125,7 @@ public class CarData {
     static JSONObject toJson(Dash d) {
         JSONObject o = new JSONObject();
         try {
-            o.put("name", d.name);
+            o.put("name", d.name); o.put("id", d.id);
             o.put("tripKm", d.tripKm); o.put("odo", d.odo); o.put("range", d.range); o.put("fullRange", d.fullRange);
             o.put("service", d.service); o.put("hasService", d.hasService); o.put("fuel", d.fuel); o.put("serviceText", d.serviceText());
             o.put("tripActive", TripService.running);

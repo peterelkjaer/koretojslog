@@ -378,7 +378,7 @@ public class NativeHelperPlugin extends Plugin {
     /** Tallene til telefonens Ride Mode (samme som Android Auto-skærmen viser). */
     @PluginMethod
     public void dashData(PluginCall call) {
-        try { call.resolve(JSObject.fromJSONObject(CarData.toJson(CarData.compute(getContext())))); }
+        try { call.resolve(JSObject.fromJSONObject(CarData.toJson(CarData.compute(getContext(), call.getString("vehicleId"))))); }
         catch (Exception e) { call.reject(e.getMessage()); }
     }
 
