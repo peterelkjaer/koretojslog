@@ -17,47 +17,42 @@ import android.os.Looper;
 final class Sounds {
     private Sounds() { }
     private static final int RATE = 22050;
-    private static short[] ding, bip, alarm;
+    private static short[] pling, chime;
     private static final Handler h = new Handler(Looper.getMainLooper());
 
-    /** Klokke-"ding": fartgrænse overskredet / gul serviceadvarsel. */
-    static void ding(Context c) { if (ding == null) ding = bell(); play(c, ding); }
-    /** Kort "bip": ny fartgrænse forude. */
-    static void bip(Context c) { if (bip == null) bip = tone(1000, 0.16, 1); play(c, bip); }
-    /** Insisterende "biiip": rød serviceadvarsel. */
-    static void alarm(Context c) { if (alarm == null) alarm = alarmTone(); play(c, alarm); }
-
-    private static short[] bell() {
-        int n = (int) (RATE * 0.9); short[] s = new short[n];
-        for (int i = 0; i < n; i++) {
-            double t = i / (double) RATE;
-            double env = Math.min(1, t / 0.004) * Math.exp(-t * 5.5);
-            double v = Math.sin(2 * Math.PI * 1568 * t) + 0.45 * Math.sin(2 * Math.PI * 3136 * t) * Math.exp(-t * 4) + 0.2 * Math.sin(2 * Math.PI * 4704 * t) * Math.exp(-t * 8);
-            s[i] = (short) (v / 1.65 * env * 30000);
-        }
-        return s;
+    /** Lyd 4 "Dobbelt-pling": to stille toner, der går opad. Gul lampe. */
+    static void pling(Context c) {
+        if (pling == null) pling = mix(0.75, new double[]{0, 0.16}, new short[][]{
+            bell(659, 0.5, 9, 0.4, 12), bell(880, 0.55, 8, 0.4, 12)});
+        play(c, pling);
     }
 
-    private static short[] tone(double f, double dur, double vol) {
+    /** Lyd 9 "Tre bløde toner": tre klokketoner, der går nedad. Rød lampe. */
+    static void chime(Context c) {
+        if (chime == null) chime = mix(1.3, new double[]{0, 0.3, 0.6}, new short[][]{
+            bell(784, 0.6, 5, 0.5, 9), bell(659, 0.6, 5, 0.5, 9), bell(523, 0.7, 4, 0.5, 9)});
+        play(c, chime);
+    }
+
+    /** Klokketone med grundtone og 2. harmoniske (samme opskrift som lydeksemplerne). */
+    private static short[] bell(double f, double dur, double dec, double vol, double dec2) {
         int n = (int) (RATE * dur); short[] s = new short[n];
         for (int i = 0; i < n; i++) {
             double t = i / (double) RATE;
-            double env = Math.min(1, Math.min(t / 0.008, (dur - t) / 0.02));
-            s[i] = (short) (Math.sin(2 * Math.PI * f * t) * env * vol * 28000);
+            double v = Math.sin(2 * Math.PI * f * t) * Math.exp(-t * dec) + 0.2 * Math.sin(2 * Math.PI * f * 2 * t) * Math.exp(-t * dec2);
+            s[i] = (short) (v / 1.2 * Math.min(1, t / 0.004) * vol * 32767);
         }
         return s;
     }
 
-    private static short[] alarmTone() {
-        double beep = 0.42, gap = 0.14; int reps = 3;
-        int n = (int) (RATE * (beep + gap) * reps); short[] s = new short[n];
-        for (int i = 0; i < n; i++) {
-            double t = i / (double) RATE, tt = t % (beep + gap);
-            if (tt > beep) continue;
-            double env = Math.min(1, Math.min(tt / 0.008, (beep - tt) / 0.02));
-            double v = Math.sin(2 * Math.PI * 880 * t) + 0.3 * Math.sin(2 * Math.PI * 2640 * t);
-            s[i] = (short) (v / 1.3 * env * 30000);
+    private static short[] mix(double len, double[] starts, short[][] parts) {
+        int n = (int) (RATE * len); int[] acc = new int[n];
+        for (int k = 0; k < parts.length; k++) {
+            int o = (int) (RATE * starts[k]);
+            for (int i = 0; i < parts[k].length && o + i < n; i++) acc[o + i] += parts[k][i];
         }
+        short[] s = new short[n];
+        for (int i = 0; i < n; i++) s[i] = (short) Math.max(-32767, Math.min(32767, acc[i]));
         return s;
     }
 
