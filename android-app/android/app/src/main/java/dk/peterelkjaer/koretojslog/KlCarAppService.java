@@ -8,7 +8,7 @@ import androidx.car.app.Screen;
 import androidx.car.app.Session;
 import androidx.car.app.validation.HostValidator;
 
-/** Indgangen til Android Auto. Appen er kun til eget brug, så alle Android Auto-værter accepteres. */
+/** Indgangen til den interne Android Auto-prototype for tankstop. */
 public class KlCarAppService extends CarAppService {
     @NonNull @Override
     public HostValidator createHostValidator() { return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR; }
@@ -17,7 +17,7 @@ public class KlCarAppService extends CarAppService {
     public Session onCreateSession() {
         return new Session() {
             @NonNull @Override
-            public Screen onCreateScreen(@NonNull Intent intent) { return new DashScreen(getCarContext()); }
+            public Screen onCreateScreen(@NonNull Intent intent) { return new FuelStopScreen(getCarContext()); }
         };
     }
 }

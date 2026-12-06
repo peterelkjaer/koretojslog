@@ -84,3 +84,34 @@ jobs:
             Download **Koretojslog-${{ steps.ver.outputs.name }}.apk** nedenfor på tablet eller telefon og installér den oven på den gamle version.
           files: dist/*.apk
           make_latest: true
+
+      - name: Tjek signaturen på test-APK
+        if: github.ref == 'refs/heads/test/motorist-2.2.0' && env.HAS_KEY == 'true'
+        env:
+          HAS_KEY: ${{ secrets.KEYSTORE_PASSWORD != '' }}
+        run: |
+          APK_SIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -x "$APK_SIGNER"
+          "$APK_SIGNER" verify "dist/Koretojslog-${{ steps.ver.outputs.name }}.apk"
+
+      - name: Udgiv en særskilt GitHub-testversion
+        if: github.ref == 'refs/heads/test/motorist-2.2.0' && env.HAS_KEY == 'true'
+        env:
+          HAS_KEY: ${{ secrets.KEYSTORE_PASSWORD != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-${{ steps.ver.outputs.name }}-test-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Motorist ${{ steps.ver.outputs.name }} – testudgave (build ${{ github.run_number }})
+          body: |
+            **Testudgave.** Den erstatter ikke den almindelige GitHub-udgivelse.
+
+            - Nyt Drive Mode på telefonen i stående og liggende format.
+            - Android Auto viser testpunkter og afleverer den valgte destination til en anden navigator. Ingen live stationer eller egen rutevejledning.
+            - Overdragelse kan erstatte en aktiv destination. Afprøv kun, mens bilen holder stille, og brug testdata.
+
+            GitHub har bygget og kontrolleret signaturen på APK'en. Det er ikke en godkendelse fra Google Play og ikke en test i en rigtig bil.
+          files: dist/*.apk
+          fail_on_unmatched_files: true
+          prerelease: true
+          make_latest: false
