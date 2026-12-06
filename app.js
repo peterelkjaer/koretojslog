@@ -1,7 +1,7 @@
 /* Motorist (tidl. Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.2.0';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -1938,9 +1938,9 @@ function allTripsMap(vid) {
   draw('alle').catch(e => { $('#allMap', m).innerHTML = `<p class="muted small" style="padding:20px">Kortet kunne ikke indlæses (${esc(e.message)}).</p>`; });
 }
 
-/* ---------- Ride Mode på telefonen (design F "Adventure-TFT") ---------- */
-// Samme tal som Android Auto-skærmen. I Android-appen hentes de fra den native del (tur, køretøj ud fra Bluetooth);
-// i browseren beregnes de her. Hastigheden kommer fra telefonens GPS.
+/* ---------- Drive Mode på telefonen ---------- */
+// Android leverer turdata og køretøj via Bluetooth. I browseren bruges lokale data;
+// hastigheden kommer fra telefonens GPS.
 const ICON_SVC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7,19l-9.1,-9.1c0.9,-2.3 0.4,-5 -1.5,-6.9 -2,-2 -5,-2.4 -7.4,-1.3L9,6 6,9 1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1c1.9,1.9 4.6,2.4 6.9,1.5l9.1,9.1c0.4,0.4 1,0.4 1.4,0l2.3,-2.3c0.5,-0.4 0.5,-1.1 0.1,-1.4z"/></svg>';
 const ICON_FUEL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.77,7.23l0.01,-0.01 -3.72,-3.72L15,4.56l2.11,2.11c-0.94,0.36 -1.61,1.26 -1.61,2.33 0,1.38 1.12,2.5 2.5,2.5 0.36,0 0.69,-0.08 1,-0.21v7.21c0,0.55 -0.45,1 -1,1s-1,-0.45 -1,-1L17,14c0,-1.1 -0.9,-2 -2,-2h-1L14,5c0,-1.1 -0.9,-2 -2,-2L6,3c-1.1,0 -2,0.9 -2,2v16h10v-7.5h1.5v5c0,1.38 1.12,2.5 2.5,2.5s2.5,-1.12 2.5,-2.5L20.5,9c0,-0.69 -0.28,-1.32 -0.73,-1.77zM12,10L6,10L6,5h6v5zM18,10c-0.55,0 -1,-0.45 -1,-1s0.45,-1 1,-1 1,0.45 1,1 -0.45,1 -1,1z"/></svg>';
 function serviceTextOf(d) {
@@ -1977,31 +1977,65 @@ const Ride = {
   open() {
     if (this.el) return;
     const el = document.createElement('div'); el.className = 'ride-wrap';
-    el.innerHTML = `<div class="ride" role="dialog" aria-label="Ride Mode">
-      <div class="r-top">
-        <span class="r-lamp" id="rLampSvc" title="Servicelampe">${ICON_SVC}</span><span class="r-lamp" id="rLampFuel" title="Brændstoflampe">${ICON_FUEL}</span>
-        <button class="r-name" data-ride="veh" title="Skift køretøj"><span id="rName"></span><span class="r-caret">▾</span></button><span class="r-grow"></span>
-        <span class="r-clock" id="rClock"></span><button class="r-close" data-close>✕ Luk</button></div>
+    el.innerHTML = `<div class="ride" role="dialog" aria-modal="true" aria-label="Drive Mode">
+      <header class="r-top">
+        <button type="button" class="r-name" data-ride="veh" aria-label="Skift aktivt køretøj">
+          <span class="r-active-dot" aria-hidden="true"></span>
+          <span class="r-vehicle"><small>Aktivt køretøj</small><span id="rName">–</span></span>
+          <span class="r-caret" aria-hidden="true">⌄</span>
+        </button>
+        <span class="r-clock" id="rClock"></span>
+        <button type="button" class="r-close" data-close>✕ <span>Luk</span></button>
+      </header>
       <div class="r-main">
-        <div class="r-left">
+        <div class="r-speed" aria-label="Hastighed">
+          <svg class="r-arc" viewBox="0 0 280 172" aria-hidden="true" focusable="false">
+            <path class="r-arc-base" d="M25 155a120 120 0 1 1 230 0"/>
+            <path class="r-arc-accent" d="M25 155a120 120 0 0 1 66-144"/>
+            <path class="r-arc-ticks" d="m51 72 8 4 M140 24v9 M229 72l-8 4"/>
+          </svg>
           <div class="r-sp"><b id="rSpeed">–</b><span>km/t</span></div>
-          <div class="r-scale" id="rScale">${'<i></i>'.repeat(40)}</div>
-          <div class="r-ticks"><span>0</span><span>50</span><span>100</span><span>150</span><span>200</span></div>
         </div>
-        <div class="r-col">
-          <div class="r-box"><div class="r-l">KILOMETERTAL</div><div class="r-v"><b id="rOdo">–</b><small> km</small></div></div>
-          <div class="r-box"><div class="r-l">TUR</div><div class="r-v"><b id="rTrip">–</b><small> km</small></div></div>
-          <div class="r-box r-fuel" id="rFuelBox"><div class="r-fh"><div class="r-l">RÆKKEVIDDE</div><div class="r-v"><b id="rRange">–</b><small> km</small></div></div>
-            <div class="r-fbar"><span>E</span><div class="r-segs" id="rSegs">${'<i></i>'.repeat(10)}</div><span>F</span></div></div>
+        <div class="r-data">
+          <div class="r-range" id="rFuelBox">
+            <span class="r-label">Beregnet rækkevidde</span>
+            <div class="r-range-value"><span id="rApprox" hidden>ca. </span><b id="rRange">–</b><small> km</small></div>
+            <p class="r-fuel-warning" id="rFuelWarning" role="status" hidden>${ICON_FUEL}<span id="rFuelText"></span></p>
+          </div>
+          <div class="r-secondary">
+            <div><span class="r-label">Tur</span><div><b id="rTrip">–</b><small> km</small></div></div>
+            <div><span class="r-label">Km-stand</span><div><b id="rOdo">–</b><small> km</small></div></div>
+          </div>
         </div>
       </div>
-      <div class="r-svc" id="rSvc">${ICON_SVC}<span id="rSvcText"></span></div></div>`;
+      <div class="r-svc" id="rSvc" role="status" hidden>${ICON_SVC}<span id="rSvcText"></span></div>
+      <div class="r-feedback" id="rFeedback" role="status" hidden></div></div>`;
     this.el = el; this.speed = -1; this.fix = 0; this.last = null; this.meters = 0; this.pick = null; this.shownId = null; this.tripActive = false;
+    const previousFocus = document.activeElement;
+    const vehicleButton = $('[data-ride="veh"]', el);
+    const closeButton = $('[data-close]', el);
+    const feedback = $('#rFeedback', el);
+    let feedbackTimer;
+    const notify = msg => {
+      clearTimeout(feedbackTimer);
+      feedback.hidden = false;
+      feedback.textContent = msg;
+      feedbackTimer = setTimeout(() => { feedback.hidden = true; feedback.textContent = ''; }, 3500);
+    };
     pushLayer(el);
-    el._cleanup = () => this.stop();
-    $('[data-ride="veh"]', el).onclick = () => { // tryk på navnet = næste køretøj
-      const vs = activeVehicles(); if (vs.length < 2) return toast('Du har kun ét køretøj');
-      if (this.tripActive) return toast('Køretøjet følger turen, der logges nu (Bluetooth)');
+    el._cleanup = () => { clearTimeout(feedbackTimer); this.stop(); previousFocus?.focus(); };
+    closeButton.focus({ preventScroll: true });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); closeLayer(); }
+      if (e.key !== 'Tab') return;
+      if ((!e.shiftKey && document.activeElement === closeButton) || (e.shiftKey && document.activeElement === vehicleButton)) {
+        e.preventDefault();
+        (e.shiftKey ? closeButton : vehicleButton).focus();
+      }
+    });
+    vehicleButton.onclick = () => { // tryk på navnet = næste køretøj
+      const vs = activeVehicles(); if (vs.length < 2) return notify('Du har kun ét køretøj');
+      if (this.tripActive) return notify('Køretøjet følger turen, der logges nu (Bluetooth)');
       const i = vs.findIndex(v => v.id === (this.shownId || this.vid()));
       this.pick = vs[(i + 1) % vs.length].id;
       if (!IS_NATIVE) localStorage.setItem('rideVehicle', this.pick);
@@ -2034,29 +2068,33 @@ const Ride = {
     let d = null;
     if (IS_NATIVE && NH.dashData) { try { d = await NH.dashData({ vehicleId: this.pick || null }); } catch (e) { d = null; } }
     if (!d || !d.name) d = webDash(this.pick || this.vid());
+    if (this.el !== el) return;
     this.shownId = d.id || null; this.tripActive = !!d.tripActive;
-    if (!this.el) return;
     const set = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.textContent = t; };
     const fresh = Date.now() - this.fix < 5000 && this.speed >= 0;
     const spd = fresh ? Math.round(this.speed < 3 ? 0 : this.speed) : -1;
     set('rSpeed', spd >= 0 ? String(spd) : '–');
-    const lit = spd > 0 ? Math.min(40, Math.round(spd / 200 * 40)) : 0;
-    $$('#rScale i', el).forEach((s, i) => s.classList.toggle('on', i < lit));
-    const nw = new Date(); set('rClock', String(nw.getHours()).padStart(2, '0') + ':' + String(nw.getMinutes()).padStart(2, '0'));
-    set('rName', d.name || '');
+    const nw = new Date();
+    set('rClock', String(nw.getHours()).padStart(2, '0') + ':' + String(nw.getMinutes()).padStart(2, '0'));
+    const name = d.name || 'Intet køretøj';
+    set('rName', name);
+    $('[data-ride="veh"]', el).setAttribute('aria-label', 'Aktivt køretøj: ' + name + '. Skift køretøj');
     set('rOdo', d.odo >= 0 ? fmtNum(Math.floor(d.odo)) : '–');
     const trip = d.tripKm >= 0 ? d.tripKm : this.meters / 1000;
     set('rTrip', fmtDec(trip, 1));
     set('rRange', d.range >= 0 ? fmtNum(Math.round(d.range / 5) * 5) : '–');
-    const lvl = ['ok', 'soon', 'bad'];
-    const fb = $('#rFuelBox', el); fb.dataset.l = d.fuel >= 0 ? lvl[d.fuel] : '';
-    const full = d.fullRange > 0 ? d.fullRange : Math.max(d.range, 1);
-    const flit = d.range >= 0 ? Math.max(d.range > 0 ? 1 : 0, Math.ceil(Math.min(1, d.range / full) * 10)) : 0;
-    $$('#rSegs i', el).forEach((s, i) => s.classList.toggle('on', i < flit));
-    $('#rLampFuel', el).dataset.l = d.fuel >= 1 ? lvl[d.fuel] : '';
-    $('#rLampSvc', el).dataset.l = d.hasService ? lvl[d.service] : '';
-    $('#rSvc', el).dataset.l = d.hasService ? lvl[d.service] : '';
-    set('rSvcText', d.serviceText || serviceTextOf(d));
+    $('#rApprox', el).hidden = !(d.range >= 0);
+    const lvl = ['', 'soon', 'bad'];
+    const fuelAlert = d.range >= 0 && (d.fuel === 1 || d.fuel === 2);
+    $('#rFuelBox', el).dataset.l = fuelAlert ? lvl[d.fuel] : '';
+    $('#rFuelWarning', el).hidden = !fuelAlert;
+    set('rFuelText', fuelAlert ? (d.fuel === 2 ? 'Tank snart' : 'Lav rækkevidde') : '');
+    const serviceAlert = d.hasService && (d.service === 1 || d.service === 2);
+    const service = $('#rSvc', el);
+    service.dataset.l = serviceAlert ? lvl[d.service] : '';
+    service.hidden = !serviceAlert;
+    set('rSvcText', serviceAlert ? (d.serviceText || serviceTextOf(d)) : '');
+
   }
 };
 function distM(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }

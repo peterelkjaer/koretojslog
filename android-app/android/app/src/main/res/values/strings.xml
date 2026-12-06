@@ -4,4 +4,11 @@
     <string name="title_activity_main">Motorist</string>
     <string name="package_name">dk.peterelkjaer.koretojslog</string>
     <string name="custom_url_scheme">dk.peterelkjaer.koretojslog</string>
+    <string name="car_fuel_title">Tankstop · test</string>
+    <string name="car_fuel_test_a">Testpunkt A · Bording</string>
+    <string name="car_fuel_test_b">Testpunkt B · Ikast</string>
+    <string name="car_fuel_test_subtitle">Fast prøvepunkt, ikke en bekræftet tankstation</string>
+    <string name="car_fuel_handoff_message">Testpunktet sendes til din navigator. Det kan erstatte målet på en aktiv rute.</string>
+    <string name="car_fuel_handoff_action">Åbn i navigator</string>
+    <string name="car_fuel_handoff_unavailable">Kunne ikke åbne navigatoren</string>
 </resources>
