@@ -264,7 +264,6 @@ details.fold > .fold-b { padding-top: 10px; }
 .r-top { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .r-lamp { width: 42px; height: 36px; border-radius: 7px; display: grid; place-items: center; background: #1b212a; color: #4d5764; flex: none; }
 .r-lamp svg { width: 22px; height: 22px; }
-.r-lamp[data-l="ok"] { background: #14301f; color: var(--g); }
 .r-lamp[data-l="soon"] { background: var(--y); color: #10141a; }
 .r-lamp[data-l="bad"] { background: var(--r); color: #10141a; }
 .r-name { font: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: #f1f4f8; font-size: 1rem; min-height: 44px; padding: 0 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
@@ -288,7 +287,8 @@ details.fold > .fold-b { padding-top: 10px; }
 .r-l { font-size: 1rem; letter-spacing: .12em; color: var(--dim); }
 .r-v b { font-size: clamp(1.8rem, 5.5vmin, 2.4rem); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.05; }
 .r-v small { font-size: 1.1rem; color: var(--dim); }
-.r-fh { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.r-fh { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 8px; }
+.r-fh .r-l { white-space: nowrap; }
 .r-fbar { display: flex; align-items: center; gap: 6px; font-size: .95rem; color: var(--dim); }
 .r-segs { flex: 1; display: flex; gap: 3px; height: 14px; }
 .r-segs i { flex: 1; background: var(--off); border-radius: 1px; }
@@ -296,7 +296,6 @@ details.fold > .fold-b { padding-top: 10px; }
 .r-fuel[data-l="soon"] .r-segs i.on { background: var(--y); } .r-fuel[data-l="bad"] .r-segs i.on { background: var(--r); }
 .r-svc { height: 54px; flex: none; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--panel); color: var(--dim); font-size: 1.5rem; font-weight: 700; padding: 0 12px; text-align: center; }
 .r-svc svg { width: 26px; height: 26px; flex: none; }
-.r-svc[data-l="ok"] { background: #14301f; color: var(--g); }
 .r-svc[data-l="soon"] { background: #33290d; color: var(--y); }
 .r-svc[data-l="bad"] { background: #3a1414; color: var(--r); }
 /* Lodret telefon */

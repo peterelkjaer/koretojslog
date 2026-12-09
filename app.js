@@ -1,7 +1,7 @@
-/* Motorist (tidl. Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
+/* Motorphile (tidl. Motorist og Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.2.0';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -901,7 +901,7 @@ function currentRoute() {
 }
 const view = () => $('#view');
 function setTitle(t, nav) {
-  $('#pageTitle').textContent = t; document.title = t + ' · Motorist';
+  $('#pageTitle').textContent = t; document.title = t + ' · Motorphile';
   $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === nav));
 }
 function render() {
@@ -947,7 +947,7 @@ function renderHome() {
   if (!vs.length) {
     view().innerHTML = storageBanner() + (live('vehicles').length ? `<div class="empty"><div class="e">🚗</div><h2>Ingen aktive køretøjer</h2>
       <p>Alle dine køretøjer er markeret som solgt. De ligger under <a href="#/vehicles">Køretøjer</a>.</p><button class="btn primary" data-act="addVehicle">＋ Tilføj køretøj</button></div>` : '') +
-      (live('vehicles').length ? '' : `<div class="empty"><div class="e">🚗</div><h2>Velkommen til Motorist</h2>
+      (live('vehicles').length ? '' : `<div class="empty"><div class="e">🚗</div><h2>Velkommen til Motorphile</h2>
       <p>Start med at oprette dit første køretøj.</p><button class="btn primary" data-act="addVehicle">＋ Tilføj køretøj</button>
       ${!Drive.enabled() ? '<p class="small" style="margin-top:20px">Har du allerede data på Google Drive fra en anden enhed? <a href="#/settings">Forbind Google Drive</a> først.</p>' : ''}</div>`);
     return;
@@ -1283,8 +1283,8 @@ function renderSettings() {
         <li>Åbn Android Auto-indstillingerne på telefonen (Indstillinger → søg “Android Auto”).</li>
         <li>Rul ned og tryk 10 gange på <b>Version</b>, og godkend udviklertilstand.</li>
         <li>Tryk ⋮ øverst → <b>Udviklerindstillinger</b> → slå <b>Ukendte kilder</b> til.</li>
-        <li>Under <b>Tilpas startprogram</b> kan du sætte Motorist på listen.</li>
-        <li>Forbind til skærmen, og vælg Motorist i app-oversigten.</li></ol></details>` : ''}</div>
+        <li>Under <b>Tilpas startprogram</b> kan du sætte Motorphile på listen.</li>
+        <li>Forbind til skærmen, og vælg Motorphile i app-oversigten.</li></ol></details>` : ''}</div>
     <div class="card" style="margin-top:14px"><h3>🧩 Funktioner</h3>
       <p class="muted small" style="margin-top:0">Slå det fra, du ikke bruger – så forsvinder det fra faner og menuer. Dine data bliver liggende.</p>
       ${FEATURES.map(([k, l]) => `<label class="check"><input type="checkbox" class="featChk" data-id="${k}" ${feat(k) ? 'checked' : ''}> ${l}</label>`).join('')}
@@ -1991,7 +1991,7 @@ const Ride = {
         <div class="r-col">
           <div class="r-box"><div class="r-l">KILOMETERTAL</div><div class="r-v"><b id="rOdo">–</b><small> km</small></div></div>
           <div class="r-box"><div class="r-l">TUR</div><div class="r-v"><b id="rTrip">–</b><small> km</small></div></div>
-          <div class="r-box r-fuel" id="rFuelBox"><div class="r-fh"><div class="r-l">RÆKKEVIDDE</div><div class="r-v"><b id="rRange">–</b><small> km</small></div></div>
+          <div class="r-box r-fuel" id="rFuelBox"><div class="r-fh"><div class="r-l">ANSLÅET RÆKKEVIDDE</div><div class="r-v"><b id="rRange">–</b><small> km</small></div></div>
             <div class="r-fbar"><span>E</span><div class="r-segs" id="rSegs">${'<i></i>'.repeat(10)}</div><span>F</span></div></div>
         </div>
       </div>
@@ -2054,8 +2054,9 @@ const Ride = {
     const flit = d.range >= 0 ? Math.max(d.range > 0 ? 1 : 0, Math.ceil(Math.min(1, d.range / full) * 10)) : 0;
     $$('#rSegs i', el).forEach((s, i) => s.classList.toggle('on', i < flit));
     $('#rLampFuel', el).dataset.l = d.fuel >= 1 ? lvl[d.fuel] : '';
-    $('#rLampSvc', el).dataset.l = d.hasService ? lvl[d.service] : '';
-    $('#rSvc', el).dataset.l = d.hasService ? lvl[d.service] : '';
+    // Servicelampe og -bjælke lyser kun ved gul/rød; når alt er OK, er de slukket (grå)
+    const svcL = d.hasService && d.service >= 1 ? lvl[d.service] : '';
+    $('#rLampSvc', el).dataset.l = svcL; $('#rSvc', el).dataset.l = svcL;
     set('rSvcText', d.serviceText || serviceTextOf(d));
   }
 };
@@ -2067,7 +2068,7 @@ function doPrint() {
   // Udskrifter skal altid have hvid baggrund: skift midlertidigt til lyst tema (print-CSS'en sikrer det også)
   const html = document.documentElement, wasTheme = html.dataset.theme; html.dataset.theme = 'light';
   setTimeout(() => { $$('details.fold').forEach(d => { d.open = d.dataset.wasOpen === '1'; }); printing = false; html.dataset.theme = wasTheme; }, IS_NATIVE ? 4000 : 1500);
-  if (IS_NATIVE) return NH.print({ name: 'Motorist ' + today() }).catch(e => toast(e.message));
+  if (IS_NATIVE) return NH.print({ name: 'Motorphile ' + today() }).catch(e => toast(e.message));
   window.print();
 }
 const ACT = {
