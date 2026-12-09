@@ -75,7 +75,7 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     @NonNull @Override
     public Template onGetTemplate() {
         ActionStrip strip = new ActionStrip.Builder()
-            .addAction(new Action.Builder().setTitle("Motorist").setOnClickListener(this::draw).build())
+            .addAction(new Action.Builder().setTitle("Motorphile").setOnClickListener(this::draw).build())
             .build();
         return new NavigationTemplate.Builder().setActionStrip(strip).build();
     }
@@ -155,9 +155,9 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         // ---- Statuslinje: lamper til venstre, ur til højre ----
         float barH = 34 * u, lampW = 40 * u;
         RectF lamp = new RectF(L, T, L + lampW, T + barH);
-        if (!d.hasService) drawLamp(c, lamp, R.drawable.ic_service, LAMP_OFF, ICON_OFF, u);
-        else if (d.service == 0) drawLamp(c, lamp, R.drawable.ic_service, GREEN_BG, GREEN, u);
-        else drawLamp(c, lamp, R.drawable.ic_service, lampColor(d.service), BG, u);
+        // Lampen lyser kun, når service kræver opmærksomhed (gul/rød); ellers er den slukket
+        if (d.hasService && d.service >= 1) drawLamp(c, lamp, R.drawable.ic_service, lampColor(d.service), BG, u);
+        else drawLamp(c, lamp, R.drawable.ic_service, LAMP_OFF, ICON_OFF, u);
         lamp.offset(lampW + 10 * u, 0);
         if (d.fuel >= 1) drawLamp(c, lamp, R.drawable.ic_fuel, lampColor(d.fuel), BG, u);
         else drawLamp(c, lamp, R.drawable.ic_fuel, LAMP_OFF, ICON_OFF, u);
@@ -169,8 +169,9 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         // ---- Servicebjælke i bunden ----
         float svcH = 50 * u;
         RectF svc = new RectF(L, B - svcH, RT, B);
-        int sc = d.hasService ? lampColor(d.service) : DIM;
-        p.setColor(d.hasService ? lampBg(d.service) : PANEL); c.drawRoundRect(svc, 10 * u, 10 * u, p);
+        boolean svcOn = d.hasService && d.service >= 1;   // slukket (grå) når alt er OK
+        int sc = svcOn ? lampColor(d.service) : DIM;
+        p.setColor(svcOn ? lampBg(d.service) : PANEL); c.drawRoundRect(svc, 10 * u, 10 * u, p);
         String st = d.serviceText();
         p.setTypeface(bold); fit(st, 24 * u, svc.width() - 80 * u);
         float tw = p.measureText(st), isz = 26 * u, gx = svc.centerX() - (tw + isz + 12 * u) / 2;
@@ -199,13 +200,15 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         String sp = spd >= 0 ? String.valueOf(spd) : "–";
         float scaleH = 20 * u, labelsH = 22 * u, below = 14 * u + scaleH + 8 * u + labelsH;
         p.setTypeface(bold);
-        float S = Math.min(170 * u, (mh - below) / 0.82f);
+        // Tallet fylder hele venstre side (højden), og skrumper kun, hvis bredden ikke slår til
+        float S = (mh - below) / 0.76f;
         p.setTextSize(S);
         float unitW;
         { p.setTypeface(semi); p.setTextSize(28 * u); unitW = p.measureText("km/t") + 12 * u; p.setTypeface(bold); }
         float numW = Math.max(p.measureText(sp), p.measureText("188"));
         if (numW + unitW > lw) { S *= lw / (numW + unitW); p.setTextSize(S); numW = Math.max(p.measureText(sp), p.measureText("188")); }
         float blockH = S * 0.72f + below;
+        if (blockH > mh) blockH = mh;
         float base = mt + (mh - blockH) / 2 + S * 0.72f;
         float gx2 = lL + (lw - numW - unitW) / 2;
         p.setColor(TEXT); p.setTextAlign(Paint.Align.RIGHT);
@@ -247,17 +250,21 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     private void drawRangeBox(Canvas c, RectF b, CarData.Dash d, int stripe, int valColor, float u) {
         p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
         p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
-        float x = b.left + 16 * u, r = b.right - 16 * u;
-        float barH = 14 * u, valS = Math.min(34 * u, (b.height() - barH - 24 * u) * 0.9f);
-        float total = valS * 0.75f + 10 * u + barH, top = b.top + (b.height() - total) / 2, vy = top + valS * 0.75f;
-        p.setTypeface(semi); p.setTextSize(Math.min(16 * u, valS * 0.5f)); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
-        c.drawText("RÆKKEVIDDE", x, vy, p); p.setLetterSpacing(0);
+        float x = b.left + 16 * u, r = b.right - 16 * u, inner = r - x;
+        // Label øverst, tallet under og E–F-bjælken nederst (samme opbygning som de andre felter)
+        float barH = 14 * u, gapV = 8 * u;
+        float valS = Math.min(38 * u, (b.height() - barH - 2 * gapV - 20 * u) * 0.62f), labS = Math.min(16 * u, valS * 0.45f);
+        float total = labS + 4 * u + valS * 0.75f + gapV + barH, top = b.top + (b.height() - total) / 2;
+        p.setTypeface(semi); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
+        fit("ANSLÅET RÆKKEVIDDE", labS, inner);
+        c.drawText("ANSLÅET RÆKKEVIDDE", x, top + labS * 0.8f, p); p.setLetterSpacing(0);
         String v = d.range >= 0 ? fmt(Math.round(d.range / 5.0) * 5, 0) : "–";
-        p.setTypeface(semi); p.setTextSize(valS * 0.53f); float uw = p.measureText(" km");
-        p.setColor(DIM); p.setTextAlign(Paint.Align.RIGHT); c.drawText(" km", r, vy, p);
-        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, r - uw, vy, p);
+        float vy = top + labS + 4 * u + valS * 0.75f;
+        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, x, vy, p);
+        float vw = p.measureText(v);
+        p.setTypeface(semi); p.setTextSize(valS * 0.47f); p.setColor(DIM); c.drawText(" km", x + vw, vy, p);
         // E [10 segmenter] F
-        float sy = vy + 10 * u;
+        float sy = vy + gapV;
         p.setTypeface(semi); p.setTextSize(15 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
         c.drawText("E", x, sy + barH * 0.85f, p);
         float ew = p.measureText("E") + 6 * u; p.setTextAlign(Paint.Align.RIGHT); c.drawText("F", r, sy + barH * 0.85f, p);

@@ -1,6 +1,6 @@
 {
-  "name": "Motorist",
-  "short_name": "Motorist",
+  "name": "Motorphile",
+  "short_name": "Motorphile",
   "description": "Alt om dine køretøjer: service, udgifter, ture og køreskærm",
   "start_url": "./#/",
   "scope": "./",

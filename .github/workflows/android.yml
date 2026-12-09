@@ -64,7 +64,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
           mkdir -p ../../dist
-          cp app/build/outputs/apk/release/app-release*.apk "../../dist/Koretojslog-${{ steps.ver.outputs.name }}.apk"
+          cp app/build/outputs/apk/release/app-release*.apk "../../dist/Motorphile-${{ steps.ver.outputs.name }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -78,9 +78,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-${{ steps.ver.outputs.name }}-${{ github.run_number }}
-          name: Køretøjslog ${{ steps.ver.outputs.name }} (build ${{ github.run_number }})
+          name: Motorphile ${{ steps.ver.outputs.name }} (build ${{ github.run_number }})
           body: |
             Android-app bygget automatisk.
-            Download **Koretojslog-${{ steps.ver.outputs.name }}.apk** nedenfor på tablet eller telefon og installér den oven på den gamle version.
+            Download **Motorphile-${{ steps.ver.outputs.name }}.apk** nedenfor på tablet eller telefon og installér den oven på den gamle version.
           files: dist/*.apk
           make_latest: true
