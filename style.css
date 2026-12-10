@@ -117,8 +117,15 @@ nav.side { display: none; }
 .btn.danger { color: var(--bad); }
 .btn.sm { padding: 5px 10px; font-size: .85rem; }
 .btn:disabled { opacity: .5; }
-.sync-pill { font: inherit; font-size: .8rem; border: 1px solid var(--line); background: var(--card); color: var(--fg);
-  border-radius: 99px; padding: 5px 11px; white-space: nowrap; cursor: pointer; }
+.sync-pill { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+  border-radius: 99px; width: 44px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.sync-pill svg, .sync-big svg { width: 24px; height: 24px; }
+.sync-pill.spin svg .arr, .sync-big.spin svg .arr { animation: kl-spin 1.2s linear infinite; transform-origin: 12px 13.2px; }
+@keyframes kl-spin { to { transform: rotate(360deg); } }
+.sync-info { display: flex; gap: 14px; align-items: center; margin: 4px 0 8px; }
+.sync-big { width: 52px; height: 52px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; background: var(--bg); flex: none; }
+.sync-big svg { width: 34px; height: 34px; }
+.sync-big.ok { color: var(--ok); } .sync-big.warn { color: var(--soon); background: var(--soon-bg); } .sync-big.err { color: var(--bad); background: var(--bad-bg); }
 .sync-pill.warn { background: var(--soon-bg); color: var(--soon); border-color: transparent; }
 .sync-pill.err { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
 .sync-pill.ok { color: var(--ok); }
@@ -216,12 +223,10 @@ table.t td.n, table.t th.n { text-align: right; white-space: nowrap; }
   .top { position: static; border: 0; }
 }
 
-.theme-btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 99px; width: 34px; height: 30px; cursor: pointer; }
 .money { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .money td { padding: 5px 0; }
 .money td.n { text-align: right; white-space: nowrap; }
 .money tr.sum td { border-top: 2px solid var(--line); font-weight: 700; padding-top: 8px; }
-@media print { .theme-btn { display: none; } }
 
 /* ---------- 2.0: fold-ud, trafiklys, køretøjshoved ---------- */
 details.fold { margin-top: 16px; }
@@ -253,7 +258,7 @@ details.fold > .fold-b { padding-top: 10px; }
 /* ---------- 2.1: Ride Mode (design F "Adventure-TFT") ---------- */
 @font-face { font-family: 'Chakra Petch'; font-weight: 600; font-display: swap; src: url(fonts/ChakraPetch-SemiBold.ttf) format('truetype'); }
 @font-face { font-family: 'Chakra Petch'; font-weight: 700; font-display: swap; src: url(fonts/ChakraPetch-Bold.ttf) format('truetype'); }
-.ride-btn { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 99px; height: 30px; padding: 0 12px; cursor: pointer; white-space: nowrap; }
+.ride-btn { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 99px; height: 34px; padding: 0 12px; flex: none; cursor: pointer; white-space: nowrap; }
 .ride-btn[hidden] { display: none; }
 @media print { .ride-btn { display: none; } }
 .ride-wrap { position: fixed; inset: 0; z-index: 300; background: #10141a; }

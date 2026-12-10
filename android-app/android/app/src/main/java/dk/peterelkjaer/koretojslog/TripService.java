@@ -132,8 +132,8 @@ public class TripService extends Service {
 
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "Turlogning", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Vises, mens en tur bliver logget");
+            NotificationChannel ch = new NotificationChannel(CHANNEL, L10n.t(this, "channel"), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(L10n.t(this, "channelDesc"));
             getSystemService(NotificationManager.class).createNotificationChannel(ch);
         }
     }
@@ -142,11 +142,11 @@ public class TripService extends Service {
         Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         double km = trip != null ? trip.meters / 1000.0 : 0;
-        String title = stopping ? "Afslutter tur …" : "Logger tur" + (name != null ? " – " + name : "");
+        String title = stopping ? L10n.t(this, "stopping") : L10n.t(this, "logging") + (name != null ? " – " + name : "");
         return new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(title)
-            .setContentText(String.format(java.util.Locale.ROOT, "%.1f km", km).replace('.', ','))
+            .setContentText(L10n.fmt(L10n.lang(this), L10n.dist(L10n.units(this), km), 1) + " " + L10n.distUnit(L10n.units(this)))
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setContentIntent(pi)
             .build();
