@@ -147,6 +147,7 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         int aw = a.width(), ah = a.height();
         if (aw <= 0 || ah <= 0) return;
         CarData.Dash d = CarData.compute(getCarContext());
+        final String lg = d.lang, un = d.units, kmh = L10n.miles(un) ? "mph" : L10n.t(lg, "kmh"), du = L10n.distUnit(un);
         evaluateSounds(d);
         float u = Math.min(ah / 480f, aw / 800f);           // én enhed = 1 px i designets 800×480
         float pad = 16 * u, L = a.left + pad, RT = a.right - pad, T = a.top + 14 * u, B = a.bottom - 14 * u;
@@ -188,23 +189,24 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         float gap = 10 * u, unitH = (mh - 2 * gap) / 3.3f;
         RectF b1 = new RectF(colL, mt, RT, mt + unitH), b2 = new RectF(colL, b1.bottom + gap, RT, b1.bottom + gap + unitH),
             b3 = new RectF(colL, b2.bottom + gap, RT, mb);
-        valueBox(c, b1, "KILOMETERTAL", d.odo >= 0 ? fmt(Math.floor(d.odo), 0) : "–", "km", ORANGE, TEXT, u);
-        valueBox(c, b2, "TUR", d.tripKm >= 0 ? fmt(d.tripKm, 1) : "–", "km", ORANGE, TEXT, u);
+        valueBox(c, b1, L10n.t(lg, "odo"), d.odo >= 0 ? L10n.fmt(lg, Math.floor(L10n.dist(un, d.odo)), 0) : "–", du, ORANGE, TEXT, u);
+        valueBox(c, b2, L10n.t(lg, "trip"), d.tripKm >= 0 ? L10n.fmt(lg, L10n.dist(un, d.tripKm), 1) : "–", du, ORANGE, TEXT, u);
         int fc = d.fuel >= 1 ? lampColor(d.fuel) : TEXT;
         drawRangeBox(c, b3, d, d.fuel >= 1 ? fc : ORANGE, fc, u);
 
         // Venstre: hastighed, km/t og fartskala
         float lL = L, lR = colL - 20 * u, lw = lR - lL;
         boolean fresh = System.currentTimeMillis() - lastFix < 5000 && speedKmh >= 0;
-        int spd = fresh ? Math.round(speedKmh < 3 ? 0 : speedKmh) : -1;
+        int spd = fresh ? Math.round(speedKmh < 3 ? 0 : (float) L10n.dist(un, speedKmh)) : -1;
         String sp = spd >= 0 ? String.valueOf(spd) : "–";
         float scaleH = 20 * u, labelsH = 22 * u, below = 14 * u + scaleH + 8 * u + labelsH;
         p.setTypeface(bold);
         // Tallet fylder hele venstre side (højden), og skrumper kun, hvis bredden ikke slår til
         float S = (mh - below) / 0.76f;
-        p.setTextSize(S);
         float unitW;
-        { p.setTypeface(semi); p.setTextSize(28 * u); unitW = p.measureText("km/t") + 12 * u; p.setTypeface(bold); }
+        { p.setTypeface(semi); p.setTextSize(28 * u); unitW = p.measureText(kmh) + 12 * u; }
+        // Vigtigt: skriftstørrelsen sættes EFTER målingen af "km/t" (før 2.3.0 blev tallet tegnet i km/t-størrelse)
+        p.setTypeface(bold); p.setTextSize(S);
         float numW = Math.max(p.measureText(sp), p.measureText("188"));
         if (numW + unitW > lw) { S *= lw / (numW + unitW); p.setTextSize(S); numW = Math.max(p.measureText(sp), p.measureText("188")); }
         float blockH = S * 0.72f + below;
@@ -214,17 +216,18 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         p.setColor(TEXT); p.setTextAlign(Paint.Align.RIGHT);
         c.drawText(sp, gx2 + numW, base, p);
         p.setTypeface(semi); p.setTextSize(28 * u); p.setColor(ORANGE); p.setTextAlign(Paint.Align.LEFT);
-        c.drawText("km/t", gx2 + numW + 12 * u, base - 6 * u, p);
+        c.drawText(kmh, gx2 + numW + 12 * u, base - 6 * u, p);
         // Fartskala 0–200 i 40 segmenter
         float sy = base + 14 * u; int n = 40; float sg = 3 * u, segW = (lw - sg * (n - 1)) / n;
-        int lit = spd > 0 ? Math.min(n, Math.round(spd / 200f * n)) : 0;
+        float smax = L10n.miles(un) ? 120f : 200f;  // fartskala 0–200 km/t eller 0–120 mph
+        int lit = spd > 0 ? Math.min(n, Math.round(spd / smax * n)) : 0;
         for (int i = 0; i < n; i++) {
             p.setColor(i < lit ? ORANGE : LINE);
             float x = lL + i * (segW + sg);
             c.drawRect(x, sy, x + segW, sy + scaleH, p);
         }
         p.setTypeface(semi); p.setTextSize(16 * u); p.setColor(DIM);
-        String[] lbl = {"0", "50", "100", "150", "200"};
+        String[] lbl = L10n.miles(un) ? new String[] {"0", "30", "60", "90", "120"} : new String[] {"0", "50", "100", "150", "200"};
         for (int i = 0; i < 5; i++) {
             p.setTextAlign(i == 0 ? Paint.Align.LEFT : i == 4 ? Paint.Align.RIGHT : Paint.Align.CENTER);
             c.drawText(lbl[i], lL + lw * i / 4f, sy + scaleH + 8 * u + 16 * u, p);
@@ -256,13 +259,14 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         float valS = Math.min(38 * u, (b.height() - barH - 2 * gapV - 20 * u) * 0.62f), labS = Math.min(16 * u, valS * 0.45f);
         float total = labS + 4 * u + valS * 0.75f + gapV + barH, top = b.top + (b.height() - total) / 2;
         p.setTypeface(semi); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
-        fit("ANSLÅET RÆKKEVIDDE", labS, inner);
-        c.drawText("ANSLÅET RÆKKEVIDDE", x, top + labS * 0.8f, p); p.setLetterSpacing(0);
-        String v = d.range >= 0 ? fmt(Math.round(d.range / 5.0) * 5, 0) : "–";
+        String rl = L10n.t(d.lang, "range");
+        fit(rl, labS, inner);
+        c.drawText(rl, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
+        String v = d.range >= 0 ? L10n.fmt(d.lang, Math.round(L10n.dist(d.units, d.range) / 5.0) * 5, 0) : "–";
         float vy = top + labS + 4 * u + valS * 0.75f;
         p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, x, vy, p);
         float vw = p.measureText(v);
-        p.setTypeface(semi); p.setTextSize(valS * 0.47f); p.setColor(DIM); c.drawText(" km", x + vw, vy, p);
+        p.setTypeface(semi); p.setTextSize(valS * 0.47f); p.setColor(DIM); c.drawText(" " + L10n.distUnit(d.units), x + vw, vy, p);
         // E [10 segmenter] F
         float sy = vy + gapV;
         p.setTypeface(semi); p.setTextSize(15 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);

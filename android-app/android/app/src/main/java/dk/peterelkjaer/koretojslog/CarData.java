@@ -24,22 +24,24 @@ public class CarData {
         long serviceDays = Long.MIN_VALUE; // dage til nærmeste dato-påmindelse
         boolean sndService = true, sndFuel = true;
 
-        /** Teksten i servicebjælken, f.eks. "Service om 300 km". */
+        /** Teksten i servicebjælken, f.eks. "Service om 300 km", på det valgte sprog. */
         String serviceText() {
-            if (!hasService) return "Ingen service planlagt";
+            String L = lang;
+            if (!hasService) return L10n.t(L, "noService");
             boolean km = !Double.isNaN(serviceKm);
             boolean days = serviceDays != Long.MIN_VALUE;
             if (service == 2) {
-                if (km && serviceKm <= 0) return "Service overskredet med " + fmtInt(-serviceKm) + " km";
-                if (days && serviceDays <= 0) return serviceDays == 0 ? "Service i dag" : "Service overskredet med " + (-serviceDays) + " dage";
-                return "Service overskredet";
+                if (km && serviceKm <= 0) return L10n.t(L, "overKm", L10n.fmtInt(L, L10n.dist(units, -serviceKm))).replace(" km", " " + L10n.distUnit(units));
+                if (days && serviceDays <= 0) return serviceDays == 0 ? L10n.t(L, "today") : L10n.t(L, "overDays", String.valueOf(-serviceDays));
+                return L10n.t(L, "over");
             }
             // Vis det, der er tættest på at udløse lampen (km først, hvis den er gul pga. km)
-            if (km && (service == 0 || serviceKm <= warnKmUsed)) return "Service om " + fmtInt(serviceKm) + " km";
-            if (days) return "Service om " + serviceDays + (serviceDays == 1 ? " dag" : " dage");
-            if (km) return "Service om " + fmtInt(serviceKm) + " km";
-            return "Service";
+            if (km && (service == 0 || serviceKm <= warnKmUsed)) return L10n.t(L, "inKm", L10n.fmtInt(L, L10n.dist(units, serviceKm))).replace(" km", " " + L10n.distUnit(units));
+            if (days) return L10n.t(L, serviceDays == 1 ? "inDay" : "inDays", String.valueOf(serviceDays));
+            if (km) return L10n.t(L, "inKm", L10n.fmtInt(L, L10n.dist(units, serviceKm))).replace(" km", " " + L10n.distUnit(units));
+            return L10n.t(L, "service");
         }
+        String lang = "da", units = "metric";
         int warnKmUsed = 1000;
     }
 
@@ -54,6 +56,7 @@ public class CarData {
     /** pickId = køretøj valgt på telefonens Ride Mode. Kører der en tur, vinder turens køretøj (Bluetooth). */
     static Dash compute(Context c, String pickId) {
         Dash d = new Dash();
+        d.lang = L10n.lang(c); d.units = L10n.units(c);
         try {
             JSONObject root = new JSONObject(TripStore.prefs(c).getString("carData", "{}"));
             JSONObject snd = root.optJSONObject("sounds");

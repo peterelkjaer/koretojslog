@@ -1,7 +1,7 @@
 /* Motorphile (tidl. Motorist og Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -36,7 +36,9 @@ const TYPES = {
 const FUELS = ['Benzin', 'Diesel', 'El', 'Hybrid', 'Plug-in hybrid', 'Andet'];
 const KINDS = { car: { label: 'Bil', icon: '🚗' }, mc: { label: 'Motorcykel', icon: '🏍️' }, other: { label: 'Andet', icon: '🚜' } };
 const vIcon = v => (KINDS[v?.kind] || KINDS.car).icon;
-const MONTHS = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
+// Månedsnavne på det valgte sprog (LOC er defineret nedenfor; beregnes ved første brug)
+const MONTHS = new Proxy([], { get: (t, k) => { if (!t.length) for (let i = 0; i < 12; i++) t.push(new Date(2000, i, 15).toLocaleDateString(LOC, { month: 'long' }));
+  const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } });
 const INTERVALS = { month: { m: 1, label: 'Hver måned' }, quarter: { m: 3, label: 'Hvert kvartal' }, half: { m: 6, label: 'Hvert halve år' }, year: { m: 12, label: 'Hvert år' } };
 const TIRE_POS = { front: 'Foran', rear: 'Bag', set: 'Hele sættet' };
 const PART_CATS = ['Filtre', 'Olie og væsker', 'Bremser', 'Tænding', 'Lys og pærer', 'Kæde og transmission', 'Dæk og hjul', 'Elektrisk', 'Andet'];
@@ -67,13 +69,83 @@ const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + Math.ro
 const daysBetween = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
-const fmtKr = n => (n || 0).toLocaleString('da-DK', { style: 'currency', currency: 'DKK', maximumFractionDigits: 0 });
-const fmtKr2 = n => (n || 0).toLocaleString('da-DK', { style: 'currency', currency: 'DKK', minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const fmtNum = n => (n ?? 0).toLocaleString('da-DK', { maximumFractionDigits: 0 });
-const fmtKm = n => n == null ? '–' : fmtNum(n) + ' km';
-const fmtDate = s => s ? parseD(s).toLocaleDateString('da-DK', { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
-const fmtMonth = s => parseD(s).toLocaleDateString('da-DK', { month: 'long', year: 'numeric' });
-const fmtDec = (n, d = 1) => n.toLocaleString('da-DK', { minimumFractionDigits: d, maximumFractionDigits: d });
+/* ---------- Sprog og enheder (valgt under Indstillinger → Daglig brug; et skift genindlæser appen) ---------- */
+const LANGS = { da: 'Dansk', en: 'English', de: 'Deutsch', es: 'Español' };
+const langPref = () => localStorage.getItem('lang') || 'auto';
+const LANG = (() => { const p = langPref(); if (LANGS[p]) return p; const n = (navigator.language || 'en').slice(0, 2).toLowerCase(); return LANGS[n] ? n : 'en'; })();
+const LOC = LANG === 'en' && /^en-/i.test(navigator.language || '') ? navigator.language : { da: 'da-DK', en: 'en-GB', de: 'de-DE', es: 'es-ES' }[LANG];
+document.documentElement.lang = LANG;
+const UNITS = ['metric', 'uk', 'us'].includes(localStorage.getItem('units')) ? localStorage.getItem('units') : 'metric';
+const MI = 1.609344, GAL = { uk: 4.54609, us: 3.785411784 }[UNITS] || 0, MILES = UNITS !== 'metric';
+const dU = () => MILES ? 'mi' : 'km';                                  // afstandsenhed
+const toD = km => km == null ? null : (MILES ? km / MI : km);          // km -> vist enhed
+const fromD = x => x == null ? null : (MILES ? x * MI : x);            // indtastet -> km (gemmes altid i km)
+const inD = (km, dec = 0) => km == null ? '' : (MILES ? Math.round(km / MI * 10 ** dec) / 10 ** dec : km); // værdi i inputfelt
+const spU = () => MILES ? 'mph' : 'km/t';                              // fart
+const toV = l => l == null ? null : (GAL ? l / GAL : l);               // liter -> vist enhed
+const fromV = x => x == null ? null : (GAL ? x * GAL : x);
+const inV = l => l == null ? '' : (GAL ? Math.round(l / GAL * 1000) / 1000 : l);
+/* Oversættelse. Appen er skrevet på dansk; ordbogen i lang.js (window.I18N: { 'dansk tekst': [en, de, es] })
+   oversætter teksterne, når de vises. Alt på skærmen oversættes automatisk (tekst, placeholder, title, aria-label),
+   så ny kode kan skrives på dansk som før – husk blot at føje nye tekster til lang.js. Tekst uden oversættelse
+   forbliver dansk. Elementer med translate="no" (og brugerens egne felter) røres ikke. T() bruges til tekst uden for
+   skærmen (bekræftelser, CSV, PDF). */
+const LIDX = { en: 0, de: 1, es: 2 }[LANG];
+let trRe = null, trMap = null;
+function trInit() {
+  if (trRe) return;
+  trMap = new Map();
+  for (const [k, v] of Object.entries(window.I18N || {})) if (v && v[LIDX]) trMap.set(k, v[LIDX]);
+  const keys = [...trMap.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  trRe = keys.length ? new RegExp('(?<![\\p{L}\\p{N}])(?:' + keys.join('|') + ')(?![\\p{L}\\p{N}])', 'gu') : /$^/;
+}
+function T(s) {
+  if (LANG === 'da' || s == null) return s;
+  trInit(); return String(s).replace(trRe, m => trMap.get(m));
+}
+const TR_SKIP = 'script,style,textarea,pre,code,[translate="no"]';
+const trSeen = new WeakMap();
+function trText(n) {
+  const v = n.nodeValue; if (!v || !/\p{L}/u.test(v) || trSeen.get(n) === v) return;
+  const t = T(v); trSeen.set(n, t); if (t !== v) n.nodeValue = t;
+}
+function trAttrs(el) {
+  for (const a of ['placeholder', 'title', 'aria-label']) {
+    const v = el.getAttribute(a); if (!v) continue;
+    const seen = trSeen.get(el) || {}; if (seen[a] === v) continue;
+    const t = T(v); seen[a] = t; trSeen.set(el, seen); if (t !== v) el.setAttribute(a, t);
+  }
+}
+function trTree(root) {
+  if (root.nodeType === 3) { if (!root.parentElement?.closest(TR_SKIP)) trText(root); return; }
+  if (root.nodeType !== 1 || root.closest(TR_SKIP)) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: n =>
+    n.nodeType === 1 && n.matches(TR_SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  let n = root;
+  do { if (n.nodeType === 3) trText(n); else trAttrs(n); } while ((n = w.nextNode()));
+}
+if (LANG !== 'da') {
+  const go = () => {
+    trTree(document.documentElement);
+    new MutationObserver(ms => { for (const m of ms) {
+      if (m.type === 'childList') m.addedNodes.forEach(trTree);
+      else if (m.type === 'characterData') { if (!m.target.parentElement?.closest(TR_SKIP)) trText(m.target); }
+      else if (m.type === 'attributes' && !m.target.closest(TR_SKIP)) trAttrs(m.target);
+    } }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder', 'title', 'aria-label'] });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  const _confirm = window.confirm.bind(window), _alert = window.alert.bind(window);
+  window.confirm = m => _confirm(T(m)); window.alert = m => _alert(T(m));
+}
+const fmtKr = n => (n || 0).toLocaleString(LOC, { style: 'currency', currency: 'DKK', maximumFractionDigits: 0 });
+const fmtKr2 = n => (n || 0).toLocaleString(LOC, { style: 'currency', currency: 'DKK', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtNum = n => (n ?? 0).toLocaleString(LOC, { maximumFractionDigits: 0 });
+const fmtKm = n => n == null ? '–' : fmtNum(toD(n)) + ' ' + dU();
+const fmtKmD = (n, d = 1) => fmtDec(toD(n) || 0, d) + ' ' + dU();   // med decimaler (ture)
+const fmtSpd = kmh => Math.round(toD(kmh)) + ' ' + spU();
+const fmtDate = s => s ? parseD(s).toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+const fmtMonth = s => parseD(s).toLocaleDateString(LOC, { month: 'long', year: 'numeric' });
+const fmtDec = (n, d = 1) => n.toLocaleString(LOC, { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmtSize = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' kB';
 const isWide = () => matchMedia('(min-width: 840px)').matches;
 /* Fold-ud-sektioner: appen husker, hvad der var åbent */
@@ -85,7 +157,7 @@ function fold(key, title, body, def = false, extra = '') {
 let printing = false;
 document.addEventListener('toggle', e => { const d = e.target; if (!printing && d.dataset && d.dataset.fold) { FOLDS[d.dataset.fold] = d.open; localStorage.setItem('folds', JSON.stringify(FOLDS)); } }, true);
 /* Funktioner, der kan slås fra */
-const FEATURES = [['tires', '🛞 Dæk'], ['parts', '🔩 Reservedele'], ['recurring', '📅 Faste udgifter'], ['work', '🏢 Arbejdsture'], ['seasons', '📆 Sæsonstatistik'], ['range', '⛽ Rækkevidde'], ['ride', '🏍️ Ride Mode']];
+const FEATURES = [['tires', '🛞 Dæk'], ['parts', '🔩 Reservedele'], ['recurring', '📅 Faste udgifter'], ['work', '🏢 Arbejdsture'], ['seasons', '📆 Sæsonstatistik'], ['range', '⛽ Rækkevidde'], ['ride', '🏍️ Ride Mode'], ['transfer', '📤 Overdragelse']];
 const featState = () => { try { return JSON.parse(localStorage.getItem('features') || '{}'); } catch (e) { return {}; } };
 const feat = k => featState()[k] !== false;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
@@ -115,7 +187,6 @@ function applyTheme() {
     Promise.resolve(NBars.setStyle({ style: dark ? 'DARK' : 'LIGHT', bar: 'StatusBar' })).catch(() => {});
     Promise.resolve(NBars.setStyle({ style: 'DARK', bar: 'NavigationBar' })).catch(() => {});
   } catch (e) { console.warn(e); }
-  const b = document.getElementById('themeBtn'); if (b) { b.textContent = dark ? '☀️' : '🌙'; b.title = dark ? 'Skift til lyst tema' : 'Skift til mørkt tema'; }
 }
 function setTheme(t) { localStorage.setItem('theme', t); applyTheme(); }
 darkMq.addEventListener('change', applyTheme);
@@ -171,7 +242,7 @@ function pushCarData() {
         reminders: sortedReminders(v.id).filter(x => x.s.level !== 'unknown').map(x => ({ nextKm: x.s.nextKm, nextDate: x.s.nextDate })) };
     });
     const lim = fuelLimits();
-    const json = JSON.stringify({ updated: Date.now(), warnKm: +(localStorage.getItem('aaWarnKm') || 1000), warnDays: +(localStorage.getItem('aaWarnDays') || 30),
+    const json = JSON.stringify({ updated: Date.now(), lang: LANG, units: UNITS, warnKm: +(localStorage.getItem('aaWarnKm') || 1000), warnDays: +(localStorage.getItem('aaWarnDays') || 30),
       fuelYellow: lim.yellow, fuelRed: lim.red,
       sounds: { service: localStorage.getItem('aaSndService') !== '0', fuel: localStorage.getItem('aaSndFuel') !== '0' }, vehicles });
     Promise.resolve(NH.setCarData({ json })).catch(() => {});
@@ -270,8 +341,14 @@ function fuelSegs() {
   }
   return segCache;
 }
-const fuelUnit = vid => byId('vehicles', vid)?.fuel === 'El' ? 'km/kWh' : 'km/l';
-const volUnit = vid => byId('vehicles', vid)?.fuel === 'El' ? 'kWh' : 'l';
+const isEl = vid => byId('vehicles', vid)?.fuel === 'El';
+const fuelUnit = vid => isEl(vid) ? dU() + '/kWh' : (GAL ? 'mpg' : 'km/l');
+const volUnit = vid => isEl(vid) ? 'kWh' : (GAL ? 'gal' : 'l');
+// Forbrug (km pr. liter/kWh) i den valgte enhed: mpg = miles pr. gallon
+const cons = (kml, vid) => isEl(vid) ? toD(kml) : (GAL ? kml / MI * GAL : kml);
+// Mængde (liter) og pris pr. mængde i den valgte enhed (el er altid kWh)
+const vol = (l, vid) => isEl(vid) ? l : toV(l);
+const perVol = (cost, l, vid) => cost / vol(l, vid);
 function avgKml(vid, from = '0000', to = '9999') {
   const segs = (fuelSegs().byVehicle[vid] || []).filter(s => s.date >= from && s.date <= to);
   const km = segs.reduce((a, s) => a + s.km, 0), l = segs.reduce((a, s) => a + s.liters, 0);
@@ -312,7 +389,7 @@ function economyCard(v) {
       ${o.months ? `<div class="kpi"><div class="l">${o.sold ? 'Ejet i' : 'Ejet indtil nu'}</div><div class="v" style="font-size:1.05rem">${fmtDuration(o.months)}</div></div>
       <div class="kpi"><div class="l">Pr. måned</div><div class="v">${fmtKr(o.total / o.months)}</div></div>` : ''}
       ${o.km ? `<div class="kpi"><div class="l">Kørt i ejertiden</div><div class="v" style="font-size:1.05rem">${fmtKm(o.km)}</div></div>
-      <div class="kpi"><div class="l">Pr. km</div><div class="v">${fmtKr2(o.total / o.km)}</div></div>` : ''}
+      <div class="kpi"><div class="l">Pr. ${dU()}</div><div class="v">${fmtKr2(o.total / toD(o.km))}</div></div>` : ''}
     </div>
     ${!o.hasEnd ? '<p class="muted small" style="margin:10px 0 0">Tip: Angiv en anslået værdi i dag (✏️ Rediger), så tæller værditabet med i stedet for hele købsprisen.</p>' : ''}
     ${!v.buyDate ? '<p class="muted small" style="margin:6px 0 0">Angiv købsdato for at se pris pr. måned.</p>' : ''}</div>`;
@@ -479,15 +556,46 @@ const Sync = {
   },
 };
 
+/* Synk-status som sky-ikon uden tekst (Peter, 10. dec. 2026): flueben = synkroniseret, pile = synkroniserer,
+   udråbstegn = fejl eller login udløbet, telefon = kun på denne enhed. Tryk viser status i ord. */
+const CLOUD_PATH = '<path d="M7 18.5h10.3a4.2 4.2 0 0 0 .5-8.37A6.2 6.2 0 0 0 6 9.3a4.6 4.6 0 0 0 1 9.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>';
+const SYNC_ICONS = {
+  ok: `<svg viewBox="0 0 24 24" aria-hidden="true">${CLOUD_PATH}<path d="M9.2 13.6l2 2 3.7-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  syncing: `<svg viewBox="0 0 24 24" aria-hidden="true">${CLOUD_PATH}<g class="arr"><path d="M14.6 13.2a2.6 2.6 0 1 1-.9-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14.4 9.6v2h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`,
+  warn: `<svg viewBox="0 0 24 24" aria-hidden="true">${CLOUD_PATH}<path d="M12 10.4v3.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="16.1" r="1.2" fill="currentColor"/></svg>`,
+  local: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.8 17.8h2.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+};
+const SYNC_STATE = {
+  ok: ['ok', 'ok', 'Synkroniseret med Google Drive'], syncing: ['syncing', 'spin', 'Synkroniserer…'],
+  auth: ['warn', 'warn', 'Login til Google Drive er udløbet'], error: ['warn', 'err', 'Synkroniseringen fejlede'],
+  local: ['local', '', 'Data gemmes kun på denne enhed'],
+};
+const fmtDT = iso => new Date(iso).toLocaleString(LOC, { dateStyle: 'medium', timeStyle: 'short' });
 function renderSync() {
   const p = $('#syncPill'); if (!p) return;
-  const map = {
-    local: ['📱 Kun på denne enhed', 'warn'], syncing: ['⟳ Synkroniserer…', ''], ok: ['☁️ Synkroniseret', 'ok'],
-    auth: ['⚠️ Tryk for at logge ind', 'warn'], error: ['⚠️ Synkfejl – prøv igen', 'err'],
-  };
-  const [t, c] = map[Sync.state]; p.textContent = t; p.className = 'sync-pill ' + c; p.title = Sync.err || '';
+  const [ic, c, t] = SYNC_STATE[Sync.state];
+  if (p.dataset.st !== Sync.state) { p.innerHTML = SYNC_ICONS[ic]; p.dataset.st = Sync.state; }
+  p.className = 'sync-pill ' + c; p.title = t; p.setAttribute('aria-label', t);
   const last = localStorage.getItem('lastSync');
-  $('#sideSync').textContent = Drive.enabled() && last ? 'Sidst synk.: ' + new Date(last).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  $('#sideSync').textContent = Drive.enabled() && last ? 'Sidst synk.: ' + new Date(last).toLocaleString(LOC, { dateStyle: 'short', timeStyle: 'short' }) : '';
+}
+function syncInfo() {
+  const st = Sync.state, [ic, c, t] = SYNC_STATE[st], last = localStorage.getItem('lastSync');
+  const pendingUp = live('files').filter(f => !f.driveId && !f.deleted).length;
+  const m = modal('Synkronisering', `<div class="sync-info"><span class="sync-big ${c}">${SYNC_ICONS[ic]}</span><div>
+      <b>${t}</b>
+      ${Drive.enabled() && last ? `<div class="muted small">Sidst synkroniseret: ${fmtDT(last)}</div>` : ''}
+      ${st === 'local' ? '<div class="muted small">Forbind Google Drive for backup og synkronisering mellem tablet og telefon.</div>' : ''}
+      ${Sync.err && st === 'error' ? `<div class="small" style="color:var(--bad)">${esc(Sync.err)}</div>` : ''}
+      ${Drive.enabled() && pendingUp ? `<div class="muted small">${pendingUp} fil(er) venter på upload</div>` : ''}</div></div>
+    <div class="modal-actions"><button class="btn" data-close>Luk</button>
+      ${st === 'local' ? '<button class="btn primary" data-sa="go">Forbind Google Drive</button>' : st === 'auth' ? '<button class="btn primary" data-sa="login">Log ind igen</button>' : '<button class="btn primary" data-sa="sync">⟳ Synkronisér nu</button>'}</div>`);
+  $$('[data-sa]', m).forEach(b => b.onclick = async () => {
+    await closeLayer();
+    if (b.dataset.sa === 'go') location.hash = '#/settings';
+    else if (b.dataset.sa === 'login') connectDrive();
+    else ((Drive.hasToken() || IS_NATIVE) ? Sync.run().then(render) : connectDrive());
+  });
 }
 
 async function connectDrive() {
@@ -647,20 +755,20 @@ function vehicleForm(id) {
       <div class="f"><label>Årgang</label><input name="year" type="number" inputmode="numeric" value="${esc(v.year)}"></div>
       <div class="f"><label>Nummerplade</label><input name="plate" value="${esc(v.plate)}" style="text-transform:uppercase"></div>
       <div class="f"><label>Stelnummer (VIN)</label><input name="vin" value="${esc(v.vin)}"></div>
-      <div class="f"><label>Drivmiddel</label><select name="fuel">${FUELS.map(f => `<option ${f === v.fuel ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
+      <div class="f"><label>Drivmiddel</label><select name="fuel">${FUELS.map(f => `<option value="${f}" ${f === v.fuel ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
       <div class="f"><label>Type</label><select name="kind">${Object.entries(KINDS).map(([k, t]) => `<option value="${k}" ${k === (v.kind || 'car') ? 'selected' : ''}>${t.icon} ${t.label}</option>`).join('')}</select></div>
-      <div class="f"><label>Tankstørrelse (liter / kWh)</label><input name="tankSize" type="number" step="any" inputmode="decimal" value="${v.tankSize ?? ''}" placeholder="Bruges til rækkevidde"></div>
+      <div class="f"><label>Tankstørrelse (${GAL ? 'gallon' : 'liter'} / kWh)</label><input name="tankSize" type="number" step="any" inputmode="decimal" value="${v.fuel === 'El' ? (v.tankSize ?? '') : inV(v.tankSize)}" placeholder="Bruges til rækkevidde"></div>
       <div class="f full"><label>Sæsonen starter i</label><select name="seasonStart">${MONTHS.map((mn, i) => `<option value="${i + 1}" ${(v.seasonStart || 1) === i + 1 ? 'selected' : ''}>${mn[0].toUpperCase() + mn.slice(1)}${i === 0 ? ' (kalenderår)' : ''}</option>`).join('')}</select></div>
-      ${id ? '' : `<div class="f full"><label>Nuværende kilometerstand</label><input name="km" type="number" inputmode="numeric" placeholder="F.eks. 142500"></div>`}
+      ${id ? '' : `<div class="f full"><label>Nuværende kilometerstand (${dU()})</label><input name="km" type="number" inputmode="numeric" placeholder="F.eks. 142500"></div>`}
       <div class="f full"><label>Noter (dækstørrelse, olietype, osv.)</label><textarea name="notes">${esc(v.notes)}</textarea></div>
       <div class="f full"><h3 style="margin-top:6px">💰 Køb og salg <span class="muted small" style="font-weight:400">(valgfrit)</span></h3></div>
       <div class="f"><label>Købsdato</label><input name="buyDate" type="date" value="${esc(v.buyDate)}"></div>
       <div class="f"><label>Købspris (kr.)</label><input name="buyPrice" type="number" step="any" inputmode="decimal" value="${v.buyPrice ?? ''}"></div>
-      <div class="f"><label>Km ved køb</label><input name="buyKm" type="number" inputmode="numeric" value="${v.buyKm ?? ''}"></div>
+      <div class="f"><label>Km-stand ved køb (${dU()})</label><input name="buyKm" type="number" inputmode="numeric" value="${inD(v.buyKm)}"></div>
       <div class="f"><label>Anslået værdi i dag (kr.)</label><input name="estValue" type="number" step="any" inputmode="decimal" value="${v.estValue ?? ''}" placeholder="Hvis ikke solgt"></div>
       <div class="f"><label>Salgsdato</label><input name="sellDate" type="date" value="${esc(v.sellDate)}"></div>
       <div class="f"><label>Salgspris (kr.)</label><input name="sellPrice" type="number" step="any" inputmode="decimal" value="${v.sellPrice ?? ''}"></div>
-      <div class="f"><label>Km ved salg</label><input name="sellKm" type="number" inputmode="numeric" value="${v.sellKm ?? ''}"></div>
+      <div class="f"><label>Km-stand ved salg (${dU()})</label><input name="sellKm" type="number" inputmode="numeric" value="${inD(v.sellKm)}"></div>
     </div>
     <div class="modal-actions">${id ? '<button type="button" class="btn danger" data-del>Slet</button><span class="spacer"></span>' : ''}
       <button type="button" class="btn" data-close>Annuller</button><button class="btn primary">Gem</button></div></form>`);
@@ -669,11 +777,12 @@ function vehicleForm(id) {
     for (const k of ['name', 'make', 'model', 'plate', 'vin', 'fuel', 'notes']) v[k] = (fd.get(k) || '').trim();
     v.plate = v.plate.toUpperCase(); v.year = num(fd.get('year'));
     for (const k of ['buyPrice', 'buyKm', 'estValue', 'sellPrice', 'sellKm', 'tankSize', 'seasonStart']) v[k] = num(fd.get(k));
+    v.buyKm = fromD(v.buyKm); v.sellKm = fromD(v.sellKm); if (v.fuel !== 'El') v.tankSize = fromV(v.tankSize);
     v.kind = fd.get('kind') || 'car';
     v.buyDate = fd.get('buyDate') || null; v.sellDate = fd.get('sellDate') || null;
     if (!v.createdAt) v.createdAt = nowIso();
     upsert('vehicles', v);
-    const km = num(fd.get('km'));
+    const km = fromD(num(fd.get('km')));
     if (!id && km != null) upsert('readings', { id: uid(), vehicleId: v.id, date: today(), km });
     await persist(); await closeLayer();
     if (!id) location.hash = '#/v/' + v.id; else render();
@@ -699,9 +808,9 @@ function entryForm(id, preset = {}) {
       <div class="f"><label>Kategori</label><select name="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${t.icon} ${t.label}</option>`).join('')}</select></div>
       <div class="f full"><label>Beskrivelse</label><input name="title" value="${esc(e.title)}" placeholder="F.eks. Olie + filter, 5W-30"></div>
       <div class="f"><label>Dato</label><input name="date" type="date" required value="${esc(e.date)}"></div>
-      <div class="f"><label>Kilometerstand</label><input name="km" type="number" inputmode="numeric" value="${e.km ?? ''}" placeholder=""></div>
+      <div class="f"><label>Kilometerstand (${dU()})</label><input name="km" type="number" inputmode="numeric" value="${inD(e.km)}" placeholder=""></div>
       <div class="f"><label>Beløb (kr.)</label><input name="cost" type="number" step="any" inputmode="decimal" value="${e.cost ?? ''}"></div>
-      <div class="f fuelonly"><label>Liter / kWh</label><input name="liters" type="number" step="any" inputmode="decimal" value="${e.liters ?? ''}"></div>
+      <div class="f fuelonly"><label>${GAL ? 'Gallon' : 'Liter'} / kWh</label><input name="liters" type="number" step="any" inputmode="decimal" value="${e.liters == null ? '' : isEl(e.vehicleId) ? e.liters : inV(e.liters)}"></div>
       <div class="f full fuelonly"><label class="check" style="font-weight:400;color:var(--fg)"><input type="checkbox" name="fullTank" ${e.fullTank !== false ? 'checked' : ''}> Fuld tank (bruges til at beregne forbrug)</label>
         <span class="muted small priceHint"></span></div>
       <div class="f notfuel"><label>Værksted / sted</label><input name="workshop" value="${esc(e.workshop)}"></div>
@@ -722,7 +831,7 @@ function entryForm(id, preset = {}) {
     const vid = form.vehicleId.value; const type = form.type.value;
     $$('.fuelonly', m).forEach(x => x.style.display = type === 'fuel' ? '' : 'none');
     $$('.notfuel', m).forEach(x => x.style.display = type === 'fuel' ? 'none' : '');
-    const cur = currentKm(vid); kmInput.placeholder = cur != null ? 'Senest: ' + fmtNum(cur) : '';
+    const cur = currentKm(vid); kmInput.placeholder = cur != null ? 'Senest: ' + fmtNum(toD(cur)) : '';
     const rems = live('reminders').filter(r => r.vehicleId === vid);
     $('.rems', m).innerHTML = rems.length && type !== 'fuel' ? `<label>Udført vedligehold (nulstiller påmindelsen)</label>` +
       rems.map(r => `<label class="check"><input type="checkbox" name="rem" value="${r.id}" ${(e.reminderIds || []).includes(r.id) ? 'checked' : ''}> ${esc(r.name)}</label>`).join('') : '';
@@ -733,7 +842,7 @@ function entryForm(id, preset = {}) {
   };
   form.vehicleId.onchange = refresh; form.type.onchange = refresh;
   const priceHint = () => { const c = num(form.cost.value), l = num(form.liters.value);
-    $('.priceHint', m).textContent = c && l ? `= ${fmtDec(c / l, 2)} kr. pr. ${volUnit(form.vehicleId.value)}` : 'Husk kilometerstand og liter ved hver tankning.'; };
+    $('.priceHint', m).textContent = c && l ? `= ${fmtDec(c / l, 2)} kr. pr. ${volUnit(form.vehicleId.value)}` : 'Husk kilometerstand og mængde ved hver tankning.'; };
   form.cost.oninput = priceHint; form.liters.oninput = priceHint; priceHint();
   $$('.rems', m)[0].addEventListener('change', ev => { if (ev.target.name === 'rem') e.reminderIds = $$('input[name=rem]:checked', m).map(x => x.value); });
   $$('[data-pick]', m).forEach(inp => inp.onchange = async () => {
@@ -752,11 +861,11 @@ function entryForm(id, preset = {}) {
   form.onsubmit = async ev => {
     ev.preventDefault(); const fd = new FormData(form);
     e.vehicleId = fd.get('vehicleId'); e.type = fd.get('type'); e.title = fd.get('title').trim(); e.date = fd.get('date');
-    e.km = num(fd.get('km')); e.cost = num(fd.get('cost')); e.liters = e.type === 'fuel' ? num(fd.get('liters')) : null; e.fullTank = e.type === 'fuel' ? fd.get('fullTank') === 'on' : undefined;
+    e.km = fromD(num(fd.get('km'))); e.cost = num(fd.get('cost')); e.liters = e.type === 'fuel' ? (isEl(e.vehicleId) ? num(fd.get('liters')) : fromV(num(fd.get('liters')))) : null; e.fullTank = e.type === 'fuel' ? fd.get('fullTank') === 'on' : undefined;
     e.workshop = (fd.get('workshop') || '').trim(); e.notes = fd.get('notes').trim();
     e.reminderIds = e.type === 'fuel' ? [] : fd.getAll('rem');
     const cur = currentKm(e.vehicleId);
-    if (e.km != null && cur != null && e.km < cur && !id && !confirm(`Kilometerstanden (${fmtNum(e.km)}) er lavere end den seneste (${fmtNum(cur)}). Gem alligevel?`)) return;
+    if (e.km != null && cur != null && e.km < cur && !id && !confirm(`Kilometerstanden (${fmtKm(e.km)}) er lavere end den seneste (${fmtKm(cur)}). Gem alligevel?`)) return;
     if (!e.createdAt) e.createdAt = nowIso();
     if (e.km != null && !id) calibrate(e.vehicleId, e.date, e.km, e.createdAt);
     upsert('entries', e);
@@ -782,11 +891,11 @@ function entryView(id) {
       <div class="kpi"><div class="l">Dato</div><div class="v" style="font-size:1.05rem">${fmtDate(e.date)}</div></div>
       <div class="kpi"><div class="l">Kilometer</div><div class="v" style="font-size:1.05rem">${fmtKm(e.km)}</div></div>
       <div class="kpi"><div class="l">Beløb</div><div class="v" style="font-size:1.05rem">${e.cost != null ? fmtKr2(e.cost) : '–'}</div></div>
-      ${e.liters ? `<div class="kpi"><div class="l">Liter/kWh</div><div class="v" style="font-size:1.05rem">${e.liters.toLocaleString('da-DK')}</div></div>` : ''}
+      ${e.liters ? `<div class="kpi"><div class="l">Mængde</div><div class="v" style="font-size:1.05rem">${fmtDec(vol(e.liters, e.vehicleId), 2)} ${volUnit(e.vehicleId)}</div></div>` : ''}
     </div>
     ${e.type === 'fuel' ? (() => { const s = fuelSegs().byEntry[e.id]; const parts = [];
-      if (s) parts.push(`<b>${fmtDec(s.kml)} ${fuelUnit(e.vehicleId)}</b> (${fmtKm(s.km)} siden sidste fulde tank)`);
-      if (e.cost && e.liters) parts.push(`${fmtDec(e.cost / e.liters, 2)} kr. pr. ${volUnit(e.vehicleId)}`);
+      if (s) parts.push(`<b>${fmtDec(cons(s.kml, e.vehicleId))} ${fuelUnit(e.vehicleId)}</b> (${fmtKm(s.km)} siden sidste fulde tank)`);
+      if (e.cost && e.liters) parts.push(`${fmtDec(perVol(e.cost, e.liters, e.vehicleId), 2)} kr. pr. ${volUnit(e.vehicleId)}`);
       if (e.fullTank === false) parts.push('Delvis tankning');
       return parts.length ? `<p><span class="lbl">Forbrug</span><br>${parts.join(' · ')}</p>` : ''; })() : ''}
     ${e.recurringId ? `<p class="muted small">🔁 Oprettet automatisk af den faste udgift “${esc(byId('recurring', e.recurringId)?.title || e.title || '')}”.</p>` : ''}
@@ -809,7 +918,7 @@ function readingForm(vid, rid) {
     <div class="f"><label>Køretøj</label><select name="vehicleId">${vehicleOptions(r.vehicleId)}</select></div>
     <div class="fgrid">
       <div class="f"><label>Dato</label><input name="date" type="date" required value="${r.date}"></div>
-      <div class="f"><label>Kilometerstand</label><input name="km" type="number" inputmode="numeric" required value="${r.km ?? ''}" autofocus></div>
+      <div class="f"><label>Kilometerstand (${dU()})</label><input name="km" type="number" inputmode="numeric" required value="${inD(r.km)}" autofocus></div>
     </div><p class="muted small hint"></p>
     <div class="modal-actions">${rid ? '<button type="button" class="btn danger" data-del>Slet</button><span class="spacer"></span>' : ''}
       <button type="button" class="btn" data-close>Annuller</button><button class="btn primary">Gem</button></div></form>`);
@@ -819,9 +928,9 @@ function readingForm(vid, rid) {
   setTimeout(() => form.km.focus(), 200);
   form.onsubmit = async ev => {
     ev.preventDefault(); const fd = new FormData(form);
-    r.vehicleId = fd.get('vehicleId'); r.date = fd.get('date'); r.km = num(fd.get('km'));
+    r.vehicleId = fd.get('vehicleId'); r.date = fd.get('date'); r.km = fromD(num(fd.get('km')));
     const c = currentKm(r.vehicleId);
-    if (!rid && c != null && r.km < c && !confirm(`${fmtNum(r.km)} km er lavere end seneste registrering (${fmtNum(c)} km). Gem alligevel?`)) return;
+    if (!rid && c != null && r.km < c && !confirm(`${fmtKm(r.km)} er lavere end seneste registrering (${fmtKm(c)}). Gem alligevel?`)) return;
     if (!r.createdAt) r.createdAt = nowIso(); r.auto = false;
     calibrate(r.vehicleId, r.date, r.km, r.createdAt);
     upsert('readings', r); localStorage.setItem('lastVehicle', r.vehicleId);
@@ -838,10 +947,10 @@ function reminderForm(vid, rid) {
     ${rid ? '' : `<div class="lbl" style="margin-bottom:6px">Hurtigvalg</div><div class="chips" style="margin-bottom:14px">${REM_TEMPLATES.map((t, i) => `<button type="button" class="chip" data-t="${i}">${esc(t.name)}</button>`).join('')}</div>`}
     <div class="fgrid">
       <div class="f full"><label>Navn *</label><input name="name" required value="${esc(r.name)}" placeholder="F.eks. Olieskift"></div>
-      <div class="f"><label>Interval, km</label><input name="intervalKm" type="number" inputmode="numeric" value="${r.intervalKm ?? ''}" placeholder="F.eks. 15000"></div>
+      <div class="f"><label>Interval, ${dU()}</label><input name="intervalKm" type="number" inputmode="numeric" value="${inD(r.intervalKm)}" placeholder="F.eks. 15000"></div>
       <div class="f"><label>Interval, måneder</label><input name="intervalMonths" type="number" inputmode="numeric" value="${r.intervalMonths ?? ''}" placeholder="F.eks. 12"></div>
       <div class="f full"><p class="muted small" style="margin:0">Det, der kommer først, gælder. Sidst udført opdateres automatisk, når du registrerer en service og sætter flueben ved påmindelsen.</p></div>
-      <div class="f"><label>Sidst udført ved km</label><input name="lastKm" type="number" inputmode="numeric" value="${r.lastKm ?? ''}"></div>
+      <div class="f"><label>Sidst udført ved km-stand (${dU()})</label><input name="lastKm" type="number" inputmode="numeric" value="${inD(r.lastKm)}"></div>
       <div class="f"><label>Sidst udført dato</label><input name="lastDate" type="date" value="${r.lastDate || ''}"></div>
       <div class="f full"><label>Noter</label><input name="notes" value="${esc(r.notes)}" placeholder="F.eks. 4,25 L 5W-30, filter nr. ..."></div>
     </div>
@@ -849,11 +958,11 @@ function reminderForm(vid, rid) {
       <button type="button" class="btn" data-close>Annuller</button><button class="btn primary">Gem</button></div></form>`);
   const form = $('form', m);
   $$('[data-t]', m).forEach(b => b.onclick = () => { const t = REM_TEMPLATES[b.dataset.t];
-    form.name.value = t.name; form.intervalKm.value = t.intervalKm ?? ''; form.intervalMonths.value = t.intervalMonths ?? ''; });
+    form.name.value = T(t.name); form.intervalKm.value = t.intervalKm == null ? '' : (MILES ? Math.round(t.intervalKm / MI / 500) * 500 : t.intervalKm); form.intervalMonths.value = t.intervalMonths ?? ''; });
   form.onsubmit = async ev => {
     ev.preventDefault(); const fd = new FormData(form);
-    r.name = fd.get('name').trim(); r.intervalKm = num(fd.get('intervalKm')); r.intervalMonths = num(fd.get('intervalMonths'));
-    r.lastKm = num(fd.get('lastKm')); r.lastDate = fd.get('lastDate') || null; r.notes = fd.get('notes').trim();
+    r.name = fd.get('name').trim(); r.intervalKm = fromD(num(fd.get('intervalKm'))); r.intervalMonths = num(fd.get('intervalMonths'));
+    r.lastKm = fromD(num(fd.get('lastKm'))); r.lastDate = fd.get('lastDate') || null; r.notes = fd.get('notes').trim();
     if (!r.intervalKm && !r.intervalMonths) { toast('Angiv et interval i km og/eller måneder'); return; }
     upsert('reminders', r); await persist(); await closeLayer(); render(); toast('Gemt');
   };
@@ -882,7 +991,7 @@ function quickAdd() {
   if (needVehicle()) return;
   const vid = currentRoute().vid || lastBtVehicle() || lastVehicle();
   const m = modal('Ny registrering', `<div class="quick">
-    <button data-q="fuel"><span>⛽</span><div><b>Optankning</b><div class="muted small">Km-stand, liter og beløb – giver km/l</div></div></button>
+    <button data-q="fuel"><span>⛽</span><div><b>Optankning</b><div class="muted small">Km-stand, mængde og beløb – giver forbruget</div></div></button>
     <button data-q="entry"><span>🧾</span><div><b>Udgift</b><div class="muted small">Service, reparation, forsikring, afgift …</div></div></button>
     <button data-q="km"><span>🔢</span><div><b>Km-stand</b><div class="muted small">Ret eller registrér kilometerstanden</div></div></button>
   </div>${activeVehicles().length > 1 ? `<p class="muted small" style="margin:10px 2px 0">Køretøj: <b>${esc(vehicleName(vid))}</b> (kan skiftes i formularen)</p>` : ''}`);
@@ -971,7 +1080,7 @@ function vehicleCard(v, y) {
   const light = isSold(v) ? 'none' : vehicleLight(v.id);
   return `<div class="card click vcard" data-act="goVehicle" data-id="${v.id}">
     <div class="row between"><h3>${vIcon(v)} ${esc(v.name)}</h3>${isSold(v) ? '<span class="badge b-soon">Solgt</span>' : `<span class="tl tl-${light}" title="${LIGHT_TXT[light]}"></span>`}</div>
-    <div class="row between" style="margin-top:6px"><span class="big-km">${fmtKm(km)}</span><span class="muted small">${lk ? 'pr. ' + fmtDate(lk) : ''}</span></div>
+    <div class="row between" style="margin-top:6px"><span class="big-km">${fmtKm(km)}</span><span class="muted small">${lk ? 'aflæst ' + fmtDate(lk) : ''}</span></div>
     <div class="small tl-txt tl-c-${light}" style="margin-top:6px"><b>${LIGHT_TXT[light]}</b>${top && light !== 'ok' ? ` · ${esc(top.r.name)} ${remText(top.s).split(' · ')[0] || ''}` : top ? ` · næste: ${esc(top.r.name)}` : ''}</div>
     ${rangeLine(v.id)}</div>`;
 }
@@ -979,7 +1088,7 @@ function entryItem(e, showVehicle) {
   const t = TYPES[e.type] || TYPES.other; const nf = filesOf('entry', e.id).length;
   return `<div class="item" data-act="viewEntry" data-id="${e.id}"><div class="ic">${t.icon}</div>
     <div class="body"><div class="t">${esc(entryTitle(e))}</div>
-    <div class="s">${fmtDate(e.date)}${e.km != null ? ' · ' + fmtKm(e.km) : ''}${showVehicle ? ' · ' + esc(vehicleName(e.vehicleId)) : ''}${e.workshop ? ' · ' + esc(e.workshop) : ''}${fuelSegs().byEntry[e.id] ? ` · <b>${fmtDec(fuelSegs().byEntry[e.id].kml)} ${fuelUnit(e.vehicleId)}</b>` : ''}${nf ? ` · 📎${nf}` : ''}</div></div>
+    <div class="s">${fmtDate(e.date)}${e.km != null ? ' · ' + fmtKm(e.km) : ''}${showVehicle ? ' · ' + esc(vehicleName(e.vehicleId)) : ''}${e.workshop ? ' · ' + esc(e.workshop) : ''}${fuelSegs().byEntry[e.id] ? ` · <b>${fmtDec(cons(fuelSegs().byEntry[e.id].kml, e.vehicleId))} ${fuelUnit(e.vehicleId)}</b>` : ''}${nf ? ` · 📎${nf}` : ''}</div></div>
     <div class="amt">${e.cost != null ? fmtKr(e.cost) : ''}</div></div>`;
 }
 
@@ -987,13 +1096,15 @@ function renderVehicles() {
   setTitle('Køretøjer', 'vehicles');
   const vs = activeVehicles(); const sold = live('vehicles').filter(isSold)
     .sort((a, b) => (b.sellDate || '').localeCompare(a.sellDate || '')); const y = today().slice(0, 4);
-  view().innerHTML = storageBanner() + `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addVehicle">＋ Tilføj køretøj</button></div>
+  view().innerHTML = storageBanner() + `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addVehicle">＋ Tilføj køretøj</button>
+    ${feat('transfer') ? '<label class="btn">📥 Importér fra fil<input type="file" hidden id="xferImp"></label>' : ''}</div>
     ${vs.length ? `<div class="grid">${vs.map(v => vehicleCard(v, y)).join('')}</div>` : `<div class="empty"><div class="e">🚗</div><p>${sold.length ? 'Ingen aktive køretøjer.' : 'Ingen køretøjer endnu.'}</p></div>`}
     ${sold.length ? `<h2 style="margin-top:28px">Solgte køretøjer <span class="muted small">(${sold.length})</span></h2>
-      <div class="list">${sold.map(v => { const o = ownership(v); return `<div class="item" data-act="goVehicle" data-id="${v.id}"><div class="ic">🚗</div>
+      <div class="list">${sold.map(v => { const o = ownership(v); return `<div class="item" data-act="goVehicle" data-id="${v.id}"><div class="ic">${vIcon(v)}</div>
         <div class="body"><div class="t">${esc(v.name)}${v.plate ? ` <span class="muted small">· ${esc(v.plate)}</span>` : ''}</div>
         <div class="s">${esc([v.make, v.model, v.year].filter(Boolean).join(' '))}${v.buyDate || v.sellDate ? ` · ejet ${v.buyDate ? fmtDate(v.buyDate) : '?'} – ${v.sellDate ? fmtDate(v.sellDate) : '?'}` : ''}</div></div>
         ${o ? `<div class="amt" title="Samlet pris for ejerskabet">${fmtKr(o.total)}</div>` : ''}</div>`; }).join('')}</div>` : ''}`;
+  const xi = $('#xferImp'); if (xi) xi.onchange = () => { const f = xi.files[0]; xi.value = ''; if (f) importTransferFile(f); };
 }
 
 const vTab = {}; const vSearch = {}; const vFilt = {};
@@ -1008,9 +1119,10 @@ function renderVehicle(id) {
   const km = currentKm(id); const kpd = kmPerDay(id);
   const top = sortedReminders(id)[0]; const rng = feat('range') ? fuelRange(id) : null;
   const details = `<div class="muted small">${esc([v.make, v.model, v.year, v.fuel].filter(Boolean).join(' · '))}${v.plate ? ' · <b>' + esc(v.plate) + '</b>' : ''}</div>
-    <p class="small" style="margin:6px 0 0">${kpd ? `Kører ca. <b>${fmtNum(kpd * 365)} km/år</b>` : 'Registrér km jævnligt for at beregne forventet kørsel'}${lastKmDate(id) ? ` · km-stand pr. ${fmtDate(lastKmDate(id))}` : ''}</p>
+    <p class="small" style="margin:6px 0 0">${kpd ? `Kører ca. <b>${fmtNum(toD(kpd * 365))} ${dU()} pr. år</b>` : 'Registrér km jævnligt for at beregne forventet kørsel'}${lastKmDate(id) ? ` · km-stand pr. ${fmtDate(lastKmDate(id))}` : ''}</p>
     ${v.vin ? `<p class="muted small" style="margin:6px 0 0">VIN: ${esc(v.vin)}</p>` : ''}
-    ${v.notes ? `<p class="small" style="margin:6px 0 0;white-space:pre-wrap">${esc(v.notes)}</p>` : ''}`;
+    ${v.notes ? `<p class="small" style="margin:6px 0 0;white-space:pre-wrap" translate="no">${esc(v.notes)}</p>` : ''}
+    ${feat('transfer') ? `<div class="row no-print" style="margin-top:10px"><button class="btn" data-act="transfer" data-id="${id}">📤 Overdrag til ny ejer</button></div>` : ''}`;
   const panels = { history: () => historyPanel(v), maint: () => maintPanel(v), econ: () => econPanel(v), docs: () => docsPanel(v) };
   view().innerHTML = `
     <div class="card vhead">
@@ -1018,7 +1130,7 @@ function renderVehicle(id) {
         <div><div class="l">Km-stand</div><div class="v">${fmtKm(km)}</div></div>
         <div><div class="l">Næste vedligehold</div>${top ? `<div class="v v-sm"><span class="tl tl-${top.s.level}"></span> ${esc(top.r.name)}</div><div class="l">${remText(top.s).split(' · ')[0] || LEVEL_TXT[top.s.level]}</div>`
           : '<div class="v v-sm muted">Intet oprettet</div>'}</div>
-        ${rng ? `<div><div class="l">Rækkevidde</div><div class="v"><span class="tl tl-${rng.level}"></span> ca. ${fmtNum(Math.round(rng.range / 5) * 5)} km</div></div>` : ''}
+        ${rng ? `<div><div class="l">Rækkevidde</div><div class="v"><span class="tl tl-${rng.level}"></span> ca. ${fmtNum(Math.round(toD(rng.range) / 5) * 5)} ${dU()}</div></div>` : ''}
       </div>
       <div class="row no-print" style="margin-top:12px"><button class="btn" data-act="addReading" data-id="${id}">🔢 Km-stand</button><button class="btn primary" data-act="addEntry" data-id="${id}">🧾 Udgift</button><button class="btn" data-act="editVehicle" data-id="${id}">✏️ Rediger</button></div>
       ${fold('v-details', 'Vis detaljer', details, false)}
@@ -1060,7 +1172,7 @@ function historyPanel(v) {
 function maintPanel(v) {
   const rs = sortedReminders(v.id); const tires = currentTires(v.id); const parts = live('parts').filter(p => p.vehicleId === v.id);
   return fold('m-rem', '🔧 Påmindelser', remindersPanel(v), true, rs.length ? String(rs.length) : '')
-    + (feat('tires') ? fold('m-tires', '🛞 Dæk', tiresPanel(v), true, tires.length ? `${tires.length} på` : '') : '')
+    + (feat('tires') ? fold('m-tires', '🛞 Dæk', tiresPanel(v), true, tires.length ? String(tires.length) : '') : '')
     + (feat('parts') ? fold('m-parts', '🔩 Reservedele', partsPanel(v), false, parts.length ? String(parts.length) : '') : '');
 }
 function econPanel(v) {
@@ -1069,7 +1181,7 @@ function econPanel(v) {
   return `<div class="kpis">
       <div class="kpi"><div class="l">Udgifter i år</div><div class="v">${fmtKr(yearCost(id, y))}</div></div>
       <div class="kpi"><div class="l">Udgifter i alt</div><div class="v">${fmtKr(yearCost(id, ''))}</div></div>
-      ${a ? `<div class="kpi"><div class="l">Gns. forbrug (${a.n} tankn.)</div><div class="v">${fmtDec(a.kml)} ${fuelUnit(id)}</div>${last ? `<div class="l">Seneste: ${fmtDec(last.kml)} ${fuelUnit(id)}</div>` : ''}</div>` : ''}
+      ${a ? `<div class="kpi"><div class="l">Gns. forbrug (${a.n} tankn.)</div><div class="v">${fmtDec(cons(a.kml, id))} ${fuelUnit(id)}</div>${last ? `<div class="l">Seneste: ${fmtDec(cons(last.kml, id))} ${fuelUnit(id)}</div>` : ''}</div>` : ''}
     </div>
     ${economyCard(v)}
     ${feat('recurring') ? fold('e-rec', '📅 Faste udgifter', recurringPanel(v), true, recs.length ? String(recs.length) : '') : ''}
@@ -1157,7 +1269,7 @@ function renderReports() {
   // Buckets
   const byMonth = months <= 25;
   const buckets = []; const bmap = {};
-  if (byMonth) { let d = from.slice(0, 7) + '-01'; while (d <= to) { const k = d.slice(0, 7); const b = { key: k, label: fmtMonth(d), short: parseD(d).toLocaleDateString('da-DK', { month: 'short' }).replace('.', ''), total: 0, by: {} }; buckets.push(b); bmap[k] = b; d = addMonths(d, 1); } }
+  if (byMonth) { let d = from.slice(0, 7) + '-01'; while (d <= to) { const k = d.slice(0, 7); const b = { key: k, label: fmtMonth(d), short: parseD(d).toLocaleDateString(LOC, { month: 'short' }).replace('.', ''), total: 0, by: {} }; buckets.push(b); bmap[k] = b; d = addMonths(d, 1); } }
   else { for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) { const b = { key: String(y), label: String(y), short: String(y), total: 0, by: {} }; buckets.push(b); bmap[y] = b; } }
   const byCat = {}; const byVeh = {};
   for (const e of es) { const c = e.cost || 0; const b = bmap[byMonth ? e.date.slice(0, 7) : e.date.slice(0, 4)];
@@ -1185,18 +1297,18 @@ function renderReports() {
       <div class="kpi"><div class="l">Udgifter i alt</div><div class="v">${fmtKr(total)}</div><div class="l">${fmtKr(total / months)} pr. måned</div></div>
       <div class="kpi"><div class="l">Kørt</div><div class="v">${fmtKm(km)}</div></div>
       ${(() => { let km = 0, l = 0; for (const v of vids) { const a = avgKml(v, from, to); if (a) { km += a.km; l += a.liters; } }
-        return `<div class="kpi"><div class="l">Gns. forbrug</div><div class="v">${l ? fmtDec(km / l) + ' ' + (rf.vehicle ? fuelUnit(rf.vehicle) : 'km/l') : '–'}</div></div>`; })()}
-      <div class="kpi"><div class="l">Pris pr. km</div><div class="v">${km ? fmtKr2(total / km) : '–'}</div></div>
+        return `<div class="kpi"><div class="l">Gns. forbrug</div><div class="v">${l ? fmtDec(cons(km / l, rf.vehicle)) + ' ' + fuelUnit(rf.vehicle) : '–'}</div></div>`; })()}
+      <div class="kpi"><div class="l">Pris pr. ${dU()}</div><div class="v">${km ? fmtKr2(total / toD(km)) : '–'}</div></div>
     </div>
     ${total ? fold('r-month', `📊 Udgifter pr. ${byMonth ? 'måned' : 'år'}`, `<div class="card chart">${barChart(buckets, cats)}</div>`) : ''}
     ${total ? fold('r-dist', '🥧 Fordeling på kategorier', `<div class="card">${cats.sort((a, b) => byCat[b] - byCat[a]).map(c => `<div class="hbar"><span>${TYPES[c].icon} ${TYPES[c].label}</span>
       <span class="track"><i style="width:${byCat[c] / catMax * 100}%;background:${TYPES[c].color}"></i></span><span class="nowrap"><b>${fmtKr(byCat[c])}</b> <span class="muted small">${Math.round(byCat[c] / total * 100)}%</span></span></div>`).join('')}</div>`, false, cats.length + ' kategorier') : ''}
-    ${total && !rf.vehicle && live('vehicles').length > 1 ? fold('r-veh', '🚗 Pr. køretøj', `<div class="card"><table class="t"><tr><th>Køretøj</th><th class="n">Kørt</th><th class="n">Udgifter</th><th class="n">Pr. km</th></tr>
-      ${live('vehicles').map(v => { const k = kmDriven(v.id, from, to); const c = byVeh[v.id] || 0; return `<tr><td>${esc(v.name)}</td><td class="n">${fmtKm(k)}</td><td class="n">${fmtKr(c)}</td><td class="n">${k ? fmtKr2(c / k) : '–'}</td></tr>`; }).join('')}</table></div>`) : ''}
-    ${fold('r-list', '🧾 Alle udgifter', `<div class="card scroll-x"><table class="t"><tr><th>Dato</th>${rf.vehicle ? '' : '<th>Køretøj</th>'}<th>Kategori</th><th>Beskrivelse</th><th class="n">Km</th><th class="n">Beløb</th></tr>
+    ${total && !rf.vehicle && live('vehicles').length > 1 ? fold('r-veh', '🚗 Pr. køretøj', `<div class="card"><table class="t"><tr><th>Køretøj</th><th class="n">Kørt</th><th class="n">Udgifter</th><th class="n">Pr. ${dU()}</th></tr>
+      ${live('vehicles').map(v => { const k = kmDriven(v.id, from, to); const c = byVeh[v.id] || 0; return `<tr><td>${esc(v.name)}</td><td class="n">${fmtKm(k)}</td><td class="n">${fmtKr(c)}</td><td class="n">${k ? fmtKr2(c / toD(k)) : '–'}</td></tr>`; }).join('')}</table></div>`) : ''}
+    ${fold('r-list', '🧾 Alle udgifter', `<div class="card scroll-x"><table class="t"><tr><th>Dato</th>${rf.vehicle ? '' : '<th>Køretøj</th>'}<th>Kategori</th><th>Beskrivelse</th><th class="n">${dU() === 'km' ? 'Km' : 'Mi'}</th><th class="n">Beløb</th></tr>
       ${es.map(e => `<tr data-act="viewEntry" data-id="${e.id}" style="cursor:pointer"><td class="nowrap">${fmtDate(e.date)}</td>${rf.vehicle ? '' : `<td>${esc(vehicleName(e.vehicleId))}</td>`}
         <td class="nowrap">${TYPES[e.type]?.icon || ''} ${TYPES[e.type]?.label || ''}</td><td>${esc(entryTitle(e))}${filesOf('entry', e.id).length ? ' 📎' : ''}</td>
-        <td class="n">${e.km != null ? fmtNum(e.km) : ''}</td><td class="n">${e.cost != null ? fmtKr2(e.cost) : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">Ingen udgifter i perioden.</td></tr>`}
+        <td class="n">${e.km != null ? fmtNum(toD(e.km)) : ''}</td><td class="n">${e.cost != null ? fmtKr2(e.cost) : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">Ingen udgifter i perioden.</td></tr>`}
       ${es.length ? `<tr><td colspan="${rf.vehicle ? 4 : 5}"><b>I alt</b></td><td class="n"><b>${fmtKr2(total)}</b></td></tr>` : ''}</table></div>`, false, `${es.length} · ${fmtKr(total)}`)}
     ${rf.vehicle ? (() => { const st = feat('seasons') ? seasonTable(rf.vehicle) : ''; const ft = fuelTable(rf.vehicle, from, to); const ss = serviceSummary(rf.vehicle);
       return (st ? fold('r-season', '📆 Sæsoner', st) : '') + (ft ? fold('r-fuel', '⛽ Brændstofforbrug', ft) : '') + (ss ? fold('r-service', '🔧 Vedligeholdsstatus', ss) : ''); })()
@@ -1212,12 +1324,12 @@ function fuelTable(vid, from, to) {
   const segs = (fuelSegs().byVehicle[vid] || []).filter(s => s.date >= from && s.date <= to);
   if (!segs.length) return '';
   const u = fuelUnit(vid), vu = volUnit(vid);
-  const pts = segs.map(s => ({ date: s.date, km: s.kml }));
+  const pts = segs.map(s => ({ date: s.date, km: cons(s.kml, vid) }));
   return `<div class="two-col">
     <div>${segs.length >= 2 ? `<div class="card chart">${kmlChart(pts, u)}</div>` : ''}</div>
-    <div class="card scroll-x"><table class="t"><tr><th>Dato</th><th class="n">Kørt</th><th class="n">${vu === 'l' ? 'Liter' : 'kWh'}</th><th class="n">Pris pr. ${vu}</th><th class="n">${u}</th></tr>
+    <div class="card scroll-x"><table class="t"><tr><th>Dato</th><th class="n">Kørt</th><th class="n">${vu === 'l' ? 'Liter' : vu === 'gal' ? 'Gallon' : 'kWh'}</th><th class="n">Pris pr. ${vu}</th><th class="n">${u}</th></tr>
     ${segs.slice().reverse().map(s => { const e = byId('entries', s.entryId); return `<tr data-act="viewEntry" data-id="${s.entryId}" style="cursor:pointer"><td class="nowrap">${fmtDate(s.date)}</td>
-      <td class="n">${fmtKm(s.km)}</td><td class="n">${fmtDec(s.liters, 2)}</td><td class="n">${e?.cost && e?.liters ? fmtDec(e.cost / e.liters, 2) + ' kr.' : ''}</td><td class="n"><b>${fmtDec(s.kml)}</b></td></tr>`; }).join('')}</table></div></div>`;
+      <td class="n">${fmtKm(s.km)}</td><td class="n">${fmtDec(vol(s.liters, vid), 2)}</td><td class="n">${e?.cost && e?.liters ? fmtDec(perVol(e.cost, e.liters, vid), 2) + ' kr.' : ''}</td><td class="n"><b>${fmtDec(cons(s.kml, vid))}</b></td></tr>`; }).join('')}</table></div></div>`;
 }
 function kmlChart(pts, unit) {
   const W = 600, H = 180, P = { l: 40, r: 12, t: 12, b: 26 };
@@ -1244,11 +1356,11 @@ function exportCsv() {
   const es = reportEntries();
   const cell = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const dec = n => n == null ? '' : String(n).replace('.', ',');
-  const rows = [['Dato', 'Køretøj', 'Kategori', 'Beskrivelse', 'Kilometer', 'Beløb (kr)', 'Liter/kWh', 'Værksted/sted', 'Udført vedligehold', 'Noter', 'Antal bilag', 'Forbrug km/l']];
-  for (const e of es) rows.push([e.date, vehicleName(e.vehicleId), TYPES[e.type]?.label, entryTitle(e), e.km ?? '', dec(e.cost), dec(e.liters), e.workshop,
-    (e.reminderIds || []).map(r => byId('reminders', r)?.name).filter(Boolean).join(', '), e.notes, filesOf('entry', e.id).length, fuelSegs().byEntry[e.id] ? dec(Math.round(fuelSegs().byEntry[e.id].kml * 10) / 10) : '']);
+  const rows = [['Dato', 'Køretøj', 'Kategori', 'Beskrivelse', `Kilometerstand (${dU()})`, 'Beløb (kr)', `Mængde (${GAL ? 'gal' : 'l'}/kWh)`, 'Værksted/sted', 'Udført vedligehold', 'Noter', 'Antal bilag', `Forbrug (${GAL ? 'mpg' : 'km/l'})`].map(T)];
+  for (const e of es) rows.push([e.date, vehicleName(e.vehicleId), T(TYPES[e.type]?.label), entryTitle(e), e.km != null ? Math.round(toD(e.km)) : '', dec(e.cost), e.liters != null ? dec(Math.round(vol(e.liters, e.vehicleId) * 100) / 100) : '', e.workshop,
+    (e.reminderIds || []).map(r => byId('reminders', r)?.name).filter(Boolean).join(', '), e.notes, filesOf('entry', e.id).length, fuelSegs().byEntry[e.id] ? dec(Math.round(cons(fuelSegs().byEntry[e.id].kml, e.vehicleId) * 10) / 10) : '']);
   const csv = '﻿' + rows.map(r => r.map(cell).join(';')).join('\r\n');
-  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `koretojslog-${today()}.csv`);
+  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `motorphile-${today()}.csv`);
 }
 
 /* ---------- Indstillinger ---------- */
@@ -1261,19 +1373,25 @@ function renderSettings() {
     <div class="card"><h3>🎨 Tema</h3>
       <div class="chips" style="margin-top:8px">${[['auto', '⚙️ Følg enheden'], ['light', '☀️ Lyst'], ['dark', '🌙 Mørkt']].map(([k, l]) =>
         `<button class="chip ${(localStorage.getItem('theme') || 'auto') === k ? 'on' : ''}" data-act="theme" data-id="${k}">${l}</button>`).join('')}</div>
-      <p class="muted small" style="margin:8px 0 0">Gælder for denne enhed. Du kan også skifte hurtigt med ☀️/🌙-knappen øverst.</p></div>
-    <div class="card" style="margin-top:14px"><h3>🏍️ Ride Mode${IS_NATIVE ? ' og Android Auto' : ''}</h3>
-      <p class="muted small">Køreskærmen viser hastighed, kilometertal, tur, rækkevidde, servicelampe og brændstoflampe for det køretøj, du kører på${IS_NATIVE ? ' – i Android Auto og på telefonen' : ''}. Start den med <b>🏍️ Ride</b> øverst.</p>
+      <h3 style="margin-top:16px">🌐 Sprog</h3>
+      <div class="chips" style="margin-top:8px"><button class="chip ${langPref() === 'auto' ? 'on' : ''}" data-act="setLang" data-id="auto">⚙️ Telefonens sprog</button>${Object.entries(LANGS).map(([k, l]) =>
+        `<button class="chip ${langPref() === k ? 'on' : ''}" data-act="setLang" data-id="${k}" translate="no">${l}</button>`).join('')}</div>
+      <h3 style="margin-top:16px">📏 Enheder</h3>
+      <div class="chips" style="margin-top:8px">${[['metric', 'Metrisk (km, liter)'], ['uk', 'Imperial UK (miles, UK-gallon)'], ['us', 'US (miles, US-gallon)']].map(([k, l]) =>
+        `<button class="chip ${UNITS === k ? 'on' : ''}" data-act="setUnits" data-id="${k}">${l}</button>`).join('')}</div>
+      <p class="muted small" style="margin:8px 0 0">Gælder for denne enhed. Data gemmes altid i km og liter, så du kan skifte frem og tilbage.</p></div>
+    ${fold('s-ride', `🏍️ Ride Mode${IS_NATIVE ? ' og Android Auto' : ''}`, `<div class="card" style="margin-top:4px">
+      <p class="muted small" style="margin-top:0">Køreskærmen viser hastighed, kilometertal, tur, rækkevidde, servicelampe og brændstoflampe for det køretøj, du kører på${IS_NATIVE ? ' – i Android Auto og på telefonen' : ''}. Start den med <b>🏍️ Ride</b> øverst.</p>
       <div class="lbl" style="margin:4px 0">🔧 Servicelampe – gul, når der er mindre end</div>
       <div class="fgrid">
-        <div class="f"><label class="lbl">km til service</label><input id="aaWarnKm" type="number" inputmode="numeric" value="${esc(localStorage.getItem('aaWarnKm') || 1000)}"></div>
+        <div class="f"><label class="lbl">${dU()} til service</label><input id="aaWarnKm" type="number" inputmode="numeric" value="${inD(+(localStorage.getItem('aaWarnKm') || 1000))}"></div>
         <div class="f"><label class="lbl">dage til service</label><input id="aaWarnDays" type="number" inputmode="numeric" value="${esc(localStorage.getItem('aaWarnDays') || 30)}"></div>
       </div>
       <p class="muted small" style="margin:0 0 8px">Rød, når servicen er overskredet.</p>
-      <div class="lbl" style="margin:4px 0">⛽ Brændstoflampe – rækkevidde i km</div>
+      <div class="lbl" style="margin:4px 0">⛽ Brændstoflampe – rækkevidde i ${dU()}</div>
       <div class="fgrid">
-        <div class="f"><label class="lbl">Gul under (km)</label><input id="aaFuelYellow" type="number" inputmode="numeric" value="${esc(fuelLimits().yellow)}"></div>
-        <div class="f"><label class="lbl">Rød under (km)</label><input id="aaFuelRed" type="number" inputmode="numeric" value="${esc(fuelLimits().red)}"></div>
+        <div class="f"><label class="lbl">Gul under (${dU()})</label><input id="aaFuelYellow" type="number" inputmode="numeric" value="${inD(fuelLimits().yellow)}"></div>
+        <div class="f"><label class="lbl">Rød under (${dU()})</label><input id="aaFuelRed" type="number" inputmode="numeric" value="${inD(fuelLimits().red)}"></div>
       </div>
       ${feat('range') ? '' : '<p class="muted small" style="margin:0 0 8px">Brændstoflampen kræver, at <b>⛽ Rækkevidde</b> er slået til under Funktioner.</p>'}
       ${IS_NATIVE ? `<div class="lbl" style="margin:10px 0 4px">Lyde i Android Auto</div>
@@ -1284,7 +1402,7 @@ function renderSettings() {
         <li>Rul ned og tryk 10 gange på <b>Version</b>, og godkend udviklertilstand.</li>
         <li>Tryk ⋮ øverst → <b>Udviklerindstillinger</b> → slå <b>Ukendte kilder</b> til.</li>
         <li>Under <b>Tilpas startprogram</b> kan du sætte Motorphile på listen.</li>
-        <li>Forbind til skærmen, og vælg Motorphile i app-oversigten.</li></ol></details>` : ''}</div>
+        <li>Forbind til skærmen, og vælg Motorphile i app-oversigten.</li></ol></details>` : ''}</div>`, false)}
     <div class="card" style="margin-top:14px"><h3>🧩 Funktioner</h3>
       <p class="muted small" style="margin-top:0">Slå det fra, du ikke bruger – så forsvinder det fra faner og menuer. Dine data bliver liggende.</p>
       ${FEATURES.map(([k, l]) => `<label class="check"><input type="checkbox" class="featChk" data-id="${k}" ${feat(k) ? 'checked' : ''}> ${l}</label>`).join('')}
@@ -1292,7 +1410,7 @@ function renderSettings() {
     ${fold('s-setup', '⚙️ Opsætning', `<div class="card" style="margin-top:14px"><h3>☁️ Google Drive</h3>
       <p class="muted small">Alle data og bilag gemmes i mappen <b>${ROOT_FOLDER}</b> på dit Google Drive, så tablet og telefon altid er synkroniseret. Appen kan kun se de filer, den selv har oprettet.</p>
       ${IS_NATIVE ? '' : `<div class="f"><label class="lbl">Google OAuth Client ID</label><input id="cid" value="${esc(Drive.clientId())}" placeholder="xxxxxxxx.apps.googleusercontent.com"></div>`}
-      ${en ? `<p>Status: <b>${{ ok: 'Synkroniseret', syncing: 'Synkroniserer…', auth: 'Login udløbet', error: 'Fejl', local: '' }[Sync.state]}</b>${last ? ` · sidst ${new Date(last).toLocaleString('da-DK')}` : ''}
+      ${en ? `<p>Status: <b>${{ ok: 'Synkroniseret', syncing: 'Synkroniserer…', auth: 'Login udløbet', error: 'Fejl', local: '' }[Sync.state]}</b>${last ? ` · sidst ${new Date(last).toLocaleString(LOC)}` : ''}
         ${Sync.err ? `<br><span class="small" style="color:var(--bad)">${esc(Sync.err)}</span>` : ''}${pendingUp ? `<br><span class="small muted">${pendingUp} fil(er) venter på upload</span>` : ''}</p>
         <div class="row"><button class="btn primary" data-act="syncNow">⟳ Synkronisér nu</button>${Sync.state === 'auth' ? '<button class="btn" data-act="connect">Log ind igen</button>' : ''}
         ${Drive.ids.root ? `<a class="btn" href="https://drive.google.com/drive/folders/${Drive.ids.root}" target="_blank" rel="noopener">Åbn mappe i Drive</a>` : ''}
@@ -1310,7 +1428,8 @@ function renderSettings() {
       <p class="muted small">Version ${APP_VERSION}${IS_NATIVE ? ' · Android-app' : ''}</p>
     </div>`, false, Drive.enabled() ? 'Google Drive forbundet' : 'Google Drive ikke forbundet')}`;
   $$('.featChk').forEach(c => c.onchange = () => { const st = featState(); st[c.dataset.id] = c.checked; localStorage.setItem('features', JSON.stringify(st)); pushCarData(); toast(c.checked ? 'Slået til' : 'Slået fra'); });
-  for (const k of ['aaWarnKm', 'aaWarnDays', 'aaFuelYellow', 'aaFuelRed']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, String(Math.max(0, num(e.target.value) || 0))); pushCarData(); toast('Gemt'); };
+  for (const k of ['aaWarnKm', 'aaWarnDays', 'aaFuelYellow', 'aaFuelRed']) if ($('#' + k)) $('#' + k).onchange = e => {
+    const v = Math.max(0, num(e.target.value) || 0); localStorage.setItem(k, String(k === 'aaWarnDays' ? v : Math.round(fromD(v)))); pushCarData(); toast('Gemt'); };
   for (const k of ['aaSndService', 'aaSndFuel']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, e.target.checked ? '1' : '0'); pushCarData(); };
   if ($('#cid')) $('#cid').onchange = e => { localStorage.setItem('clientId', e.target.value.trim()); toast('Client ID gemt'); };
   $('#imp').onchange = async e => {
@@ -1401,7 +1520,7 @@ function tireAge(t) {
   const made = new Date(year, 0, 1 + (week - 1) * 7); const years = (Date.now() - made) / (365.25 * 864e5);
   return { years, made, level: years >= 6 ? 'overdue' : years >= 5 ? 'soon' : 'ok' };
 }
-const fmtYears = y => y.toLocaleString('da-DK', { maximumFractionDigits: 1 }) + ' år';
+const fmtYears = y => y.toLocaleString(LOC, { maximumFractionDigits: 1 }) + ' år';
 function tireKm(t) { const end = t.removeKm ?? currentKm(t.vehicleId); return t.mountKm != null && end != null && end >= t.mountKm ? end - t.mountKm : null; }
 function tireWarnItem({ t, a }) {
   return `<div class="item rem ${a.level}" data-act="goVehicleTab" data-id="${t.vehicleId}" data-tab="tires"><div class="body">
@@ -1419,9 +1538,9 @@ function tiresPanel(v) {
       <div class="row" style="margin-top:8px"><button class="btn sm" data-act="changeTire" data-id="${t.id}">🔄 Skift dæk</button></div></div>`; };
   return `${cur.length ? cur.map(card).join('') : '<p class="muted small">Registrér de dæk, der sidder på nu. Med DOT-koden (4 cifre, uge og år) holder appen øje med dækkenes alder.</p>'}
     <div class="row" style="margin:4px 0 6px"><button class="btn" data-act="addTire" data-id="${v.id}">＋ Registrér dæk</button></div>
-    ${old.length ? `<h3 style="margin-top:16px">Tidligere dæk</h3><div class="card scroll-x" style="margin-top:8px"><table class="t"><tr><th>Position</th><th>Dæk</th><th>Periode</th><th class="n">Kørt</th><th class="n">Pr. 1.000 km</th></tr>
+    ${old.length ? `<h3 style="margin-top:16px">Tidligere dæk</h3><div class="card scroll-x" style="margin-top:8px"><table class="t"><tr><th>Position</th><th>Dæk</th><th>Periode</th><th class="n">Kørt</th><th class="n">Pr. ${fmtNum(1000)} ${dU()}</th></tr>
       ${old.map(t => { const km = tireKm(t); return `<tr data-act="editTire" data-id="${t.id}" style="cursor:pointer"><td>${TIRE_POS[t.position]}</td><td>${esc([t.brand, t.model].filter(Boolean).join(' '))}</td>
-        <td class="nowrap">${fmtDate(t.mountDate)} – ${fmtDate(t.removeDate)}</td><td class="n">${km != null ? fmtKm(km) : ''}</td><td class="n">${km && t.price ? fmtKr(t.price / km * 1000) : ''}</td></tr>`; }).join('')}</table></div>` : ''}`;
+        <td class="nowrap">${fmtDate(t.mountDate)} – ${fmtDate(t.removeDate)}</td><td class="n">${km != null ? fmtKm(km) : ''}</td><td class="n">${km && t.price ? fmtKr(t.price / toD(km) * 1000) : ''}</td></tr>`; }).join('')}</table></div>` : ''}`;
 }
 function tireForm(vid, tid, replacing) {
   const v = byId('vehicles', vid || byId('tires', tid)?.vehicleId);
@@ -1436,9 +1555,9 @@ function tireForm(vid, tid, replacing) {
       <div class="f"><label>DOT (uge + år, 4 cifre)</label><input name="dot" value="${esc(t.dot)}" inputmode="numeric" maxlength="4" placeholder="F.eks. 2324"></div>
       <div class="f"><label>Pris (kr.)</label><input name="price" type="number" step="any" inputmode="decimal" value="${t.price ?? ''}"></div>
       <div class="f"><label>Monteret dato</label><input name="mountDate" type="date" required value="${esc(t.mountDate)}"></div>
-      <div class="f"><label>Monteret ved km</label><input name="mountKm" type="number" inputmode="numeric" value="${t.mountKm ?? ''}"></div>
+      <div class="f"><label>Monteret ved km-stand (${dU()})</label><input name="mountKm" type="number" inputmode="numeric" value="${inD(t.mountKm)}"></div>
       ${tid ? `<div class="f"><label>Afmonteret dato</label><input name="removeDate" type="date" value="${esc(t.removeDate || '')}"></div>
-      <div class="f"><label>Afmonteret ved km</label><input name="removeKm" type="number" inputmode="numeric" value="${t.removeKm ?? ''}"></div>` : ''}
+      <div class="f"><label>Afmonteret ved km-stand (${dU()})</label><input name="removeKm" type="number" inputmode="numeric" value="${inD(t.removeKm)}"></div>` : ''}
       <div class="f full"><label>Noter</label><input name="notes" value="${esc(t.notes)}" placeholder="F.eks. dæktryk 2,5/2,9 bar, slid"></div>
       ${tid ? '' : `<div class="f full"><label class="check" style="font-weight:400;color:var(--fg)"><input type="checkbox" name="asExpense" checked> Registrér også prisen som udgift (kategori Dæk)</label></div>`}
     </div>
@@ -1451,8 +1570,8 @@ function tireForm(vid, tid, replacing) {
     if (!replacing) t.position = fd.get('position');
     for (const k of ['size', 'brand', 'model', 'dot', 'notes']) t[k] = (fd.get(k) || '').trim();
     if (t.dot && !/^\d{4}$/.test(t.dot)) { toast('DOT skal være 4 cifre: uge og år, f.eks. 2324'); return; }
-    t.price = num(fd.get('price')); t.mountDate = fd.get('mountDate'); t.mountKm = num(fd.get('mountKm'));
-    if (tid) { t.removeDate = fd.get('removeDate') || null; t.removeKm = num(fd.get('removeKm')); }
+    t.price = num(fd.get('price')); t.mountDate = fd.get('mountDate'); t.mountKm = fromD(num(fd.get('mountKm')));
+    if (tid) { t.removeDate = fd.get('removeDate') || null; t.removeKm = fromD(num(fd.get('removeKm'))); }
     if (replacing) upsert('tires', { ...byId('tires', replacing.id), removeDate: t.mountDate, removeKm: t.mountKm });
     else if (!tid) for (const o of currentTires(t.vehicleId)) if (o.position === t.position || o.position === 'set' || t.position === 'set')
       if (confirm(`Skal "${[o.brand, o.model].filter(Boolean).join(' ') || TIRE_POS[o.position]}" (${TIRE_POS[o.position].toLowerCase()}) markeres som afmonteret?`)) upsert('tires', { ...o, removeDate: t.mountDate, removeKm: t.mountKm });
@@ -1485,7 +1604,7 @@ function partForm(vid, pid) {
   const m = modal(pid ? 'Rediger reservedel' : 'Ny reservedel', `<form>
     <div class="fgrid">
       <div class="f full"><label>Navn *</label><input name="name" required value="${esc(p.name)}" placeholder="F.eks. Oliefilter"></div>
-      <div class="f"><label>Kategori</label><select name="category">${PART_CATS.map(c => `<option ${c === p.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="f"><label>Kategori</label><select name="category">${PART_CATS.map(c => `<option value="${c}" ${c === p.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
       <div class="f"><label>Specifikation</label><input name="spec" value="${esc(p.spec)}" placeholder="F.eks. 3,8 L 10W-40"></div>
       <div class="f"><label>Varenummer (original)</label><input name="partNo" value="${esc(p.partNo)}"></div>
       <div class="f"><label>Alternativt varenummer</label><input name="altNo" value="${esc(p.altNo)}" placeholder="F.eks. HF204"></div>
@@ -1524,7 +1643,7 @@ function fuelRange(vid) {
 }
 function rangeLine(vid) {
   const r = feat('range') ? fuelRange(vid) : null; if (!r) return '';
-  return `<div class="small" style="margin-top:6px">⛽ <span class="badge b-${r.level}">ca. ${fmtNum(Math.round(r.range / 5) * 5)} km til tom</span> <span class="muted">${fmtKm(r.since)} siden fuld tank</span></div>`;
+  return `<div class="small" style="margin-top:6px">⛽ <span class="badge b-${r.level}">ca. ${fmtNum(Math.round(toD(r.range) / 5) * 5)} ${dU()} til tom</span> <span class="muted">${fmtKm(r.since)} siden fuld tank</span></div>`;
 }
 
 /* ---------- Statistik pr. sæson ---------- */
@@ -1544,10 +1663,10 @@ function seasonTable(vid) {
     rows.push({ label: sm === 1 ? String(y) : `${y}/${String(y + 1).slice(2)}`, cost, km, trips: trips.length, longest, fuel, current: to >= t });
   }
   const hasTrips = rows.some(r => r.trips);
-  return `<div class="card scroll-x"><table class="t"><tr><th>Sæson</th><th class="n">Kørt</th>${hasTrips ? '<th class="n">Ture</th><th class="n">Længste</th>' : ''}<th class="n">Forbrug</th><th class="n">Udgifter</th><th class="n">Pr. km</th></tr>
+  return `<div class="card scroll-x"><table class="t"><tr><th>Sæson</th><th class="n">Kørt</th>${hasTrips ? '<th class="n">Ture</th><th class="n">Længste</th>' : ''}<th class="n">Forbrug</th><th class="n">Udgifter</th><th class="n">Pr. ${dU()}</th></tr>
     ${rows.reverse().map(r => `<tr><td class="nowrap">${r.label}${r.current ? ' <span class="muted small">(i gang)</span>' : ''}</td><td class="n">${r.km ? fmtKm(r.km) : '–'}</td>
       ${hasTrips ? `<td class="n">${r.trips || ''}</td><td class="n">${r.longest ? fmtKm(r.longest) : ''}</td>` : ''}
-      <td class="n">${r.fuel ? fmtDec(r.fuel.kml) + ' ' + fuelUnit(vid) : ''}</td><td class="n">${fmtKr(r.cost)}</td><td class="n">${r.km ? fmtKr2(r.cost / r.km) : '–'}</td></tr>`).join('')}</table></div>
+      <td class="n">${r.fuel ? fmtDec(cons(r.fuel.kml, vid)) + ' ' + fuelUnit(vid) : ''}</td><td class="n">${fmtKr(r.cost)}</td><td class="n">${r.km ? fmtKr2(r.cost / toD(r.km)) : '–'}</td></tr>`).join('')}</table></div>
     <p class="muted small">En sæson regnes fra 1. ${MONTHS[sm - 1]} og 12 måneder frem, så vinterens forsikring og afgifter tæller med. Startmåneden ændres under køretøjet (✏️ Rediger).</p>`;
 }
 
@@ -1565,7 +1684,7 @@ function decodePoly(str) {
   }
   return pts;
 }
-const fmtTime = ts => new Date(ts).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' });
+const fmtTime = ts => new Date(ts).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
 const fmtDur = ms => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} t ${m % 60} min` : `${m} min`; };
 const tripAvg = t => t.endTs > t.startTs ? t.km / ((t.endTs - t.startTs) / 3.6e6) : null;
 
@@ -1609,7 +1728,7 @@ async function importTrips() {
       localStorage.setItem('lastVehicle', v.id);
       ack.push(t.id); added++; addedKm += km;
     }
-    if (added) { await persist(); render(); toast(`${added} tur${added > 1 ? 'e' : ''} hentet · ${fmtDec(addedKm)} km`); }
+    if (added) { await persist(); render(); toast(`${added} ${added > 1 ? 'ture' : 'tur'} hentet · ${fmtKmD(addedKm)}`); }
     if (ack.length) await NH.ackTrips({ ids: ack });
   } catch (e) { console.warn('importTrips', e); }
   finally { importing = false; }
@@ -1621,7 +1740,7 @@ async function pollTrip() {
   try {
     const s = await NH.autoLogStatus();
     const el = $('#liveTrip');
-    if (el) el.innerHTML = s.tripActive ? `<div class="banner" style="background:var(--ok-bg);color:var(--ok)">🔴 Logger tur${s.activeName ? ' – ' + esc(s.activeName) : ''}: <b>${fmtDec(s.activeKm || 0)} km</b> siden ${fmtTime(s.activeStart)}</div>` : '';
+    if (el) el.innerHTML = s.tripActive ? `<div class="banner" style="background:var(--ok-bg);color:var(--ok)">🔴 Logger tur${s.activeName ? ' – ' + esc(s.activeName) : ''}: <b>${fmtKmD(s.activeKm || 0)}</b> siden ${fmtTime(s.activeStart)}</div>` : '';
     if (wasActive && !s.tripActive) setTimeout(importTrips, 2000);
     wasActive = s.tripActive;
   } catch (e) { /* ignorer */ }
@@ -1649,8 +1768,8 @@ function tripItem(t) {
   const avg = tripAvg(t);
   return `<div class="item" data-act="viewTrip" data-id="${t.id}"><div class="ic">🛣️</div><div class="body">
       <div class="t">${esc(t.title || 'Tur ' + fmtDate(t.date))}${t.work && feat('work') ? ' <span class="badge b-work">Arbejde</span>' : ''}</div>
-      <div class="s">${t.title ? fmtDate(t.date) + ' · ' : ''}${fmtTime(t.startTs)}–${fmtTime(t.endTs)} · ${fmtDur(t.endTs - t.startTs)}${avg ? ` · gns. ${Math.round(avg)} km/t` : ''}</div></div>
-      <div class="amt">${fmtDec(t.km)} km</div></div>`;
+      <div class="s">${t.title ? fmtDate(t.date) + ' · ' : ''}${fmtTime(t.startTs)}–${fmtTime(t.endTs)} · ${fmtDur(t.endTs - t.startTs)}${avg ? ` · gns. ${fmtSpd(avg)}` : ''}</div></div>
+      <div class="amt">${fmtKmD(t.km)}</div></div>`;
 }
 
 async function renderAutoLog(v) {
@@ -1668,7 +1787,7 @@ async function renderAutoLog(v) {
     ${v.btName ? row(s.location, 'Placering', 'location', 'Tillad') + row(s.backgroundLocation, 'Placering “Tillad altid”', 'backgroundLocation', 'Indstil') +
       row(s.bluetooth, 'Bluetooth', 'bluetooth', 'Tillad') + row(s.notifications, 'Notifikationer', 'notifications', 'Tillad') +
       row(s.batteryUnrestricted, 'Batteri: ubegrænset', 'battery', 'Indstil') + (s.sdk >= 33 ? row(assoc, 'Tilknyttet som companion-enhed', 'associate', 'Tilknyt') : '') : ''}
-    <div class="row" style="margin-top:12px">${active ? `<span class="badge b-ok">🔴 Logger nu: ${fmtDec(s.activeKm || 0)} km</span><button class="btn sm" data-act="stopTrip" data-id="${v.id}">⏹ Stop tur</button>`
+    <div class="row" style="margin-top:12px">${active ? `<span class="badge b-ok">🔴 Logger nu: ${fmtKmD(s.activeKm || 0)}</span><button class="btn sm" data-act="stopTrip" data-id="${v.id}">⏹ Stop tur</button>`
       : activeOther ? `<span class="muted small">Logger en tur for ${esc(s.activeName || 'et andet køretøj')}.</span>`
       : `<button class="btn sm" data-act="manualTrip" data-id="${v.id}">▶ Start tur manuelt</button><span class="muted small">Til test, eller hvis du kører uden skærmen</span>`}</div>
     ${s.log ? `<details style="margin-top:10px"><summary class="muted small">Hændelseslog</summary><pre class="small" style="white-space:pre-wrap;margin:6px 0 0">${esc(s.log)}</pre></details>` : ''}
@@ -1767,26 +1886,26 @@ function tripView(id) {
   const m = modal(t.title || `Tur ${fmtDate(t.date)}`, `
     <div id="tripMap" style="height:${isWide() ? 420 : 300}px;border-radius:12px;overflow:hidden;background:var(--bg)"></div>
     <div class="kpis" style="margin:12px 0">
-      <div class="kpi"><div class="l">Distance</div><div class="v">${fmtDec(t.km)} km</div></div>
+      <div class="kpi"><div class="l">Distance</div><div class="v">${fmtKmD(t.km)}</div></div>
       <div class="kpi"><div class="l">Tid</div><div class="v" style="font-size:1.05rem">${fmtTime(t.startTs)}–${fmtTime(t.endTs)}</div><div class="l">${fmtDur(t.endTs - t.startTs)}</div></div>
-      ${avg ? `<div class="kpi"><div class="l">Gns. fart</div><div class="v">${Math.round(avg)} km/t</div></div>` : ''}
-      ${t.maxKmh ? `<div class="kpi"><div class="l">Topfart (GPS)</div><div class="v">${t.maxKmh} km/t</div></div>` : ''}
+      ${avg ? `<div class="kpi"><div class="l">Gns. fart</div><div class="v">${fmtSpd(avg)}</div></div>` : ''}
+      ${t.maxKmh ? `<div class="kpi"><div class="l">Topfart (GPS)</div><div class="v">${fmtSpd(t.maxKmh)}</div></div>` : ''}
     </div>
     <form><div class="fgrid">
       ${feat('work') ? `<div class="f full"><label class="check" style="margin:0"><input type="checkbox" name="work" ${t.work ? 'checked' : ''}> 🏢 Arbejde (tæller med i kørselsfradrag)</label></div>` : ''}
       <div class="f full"><label>Titel</label><input name="title" value="${esc(t.title)}" placeholder="F.eks. Tur til Skagen"></div>
       <div class="f full"><label>Noter</label><textarea name="notes">${esc(t.notes)}</textarea></div>
-      <div class="f"><label>Distance (km)</label><input name="km" type="number" step="0.1" inputmode="decimal" value="${t.km}"></div>
+      <div class="f"><label>Distance (${dU()})</label><input name="km" type="number" step="0.1" inputmode="decimal" value="${inD(t.km, 1)}"></div>
       <div class="f"><label>Køretøj</label><select name="vehicleId">${vehicleOptions(t.vehicleId)}</select></div>
     </div>
-    <p class="muted small">${esc(vehicleName(t.vehicleId))} · GPS målte ${fmtDec(t.gpsKm)} km. Kort: © OpenStreetMap.</p>
+    <p class="muted small">${esc(vehicleName(t.vehicleId))} · GPS målte ${fmtKmD(t.gpsKm)}. Kort: © OpenStreetMap.</p>
     <div class="modal-actions"><button type="button" class="btn danger" data-del>Slet tur</button><span class="spacer"></span>
       <button type="button" class="btn" data-close>Luk</button><button class="btn primary">Gem</button></div></form>`);
   drawMap($('#tripMap', m), [decodePoly(t.poly)]).then(map => { m.closest('.modal-bg')._cleanup = () => map.remove(); }).catch(e => { $('#tripMap', m).innerHTML = `<p class="muted small" style="padding:20px">Kortet kunne ikke indlæses (${esc(e.message)}).</p>`; });
   $('form', m).onsubmit = async ev => {
     ev.preventDefault(); const fd = new FormData(ev.target);
     const work = feat('work') ? fd.get('work') === 'on' : !!t.work;
-    const nt = { ...t, title: fd.get('title').trim(), notes: fd.get('notes').trim(), km: num(fd.get('km')) ?? t.km, vehicleId: fd.get('vehicleId'), work, workAuto: work === !!t.work ? t.workAuto : false };
+    const nt = { ...t, title: fd.get('title').trim(), notes: fd.get('notes').trim(), km: fromD(num(fd.get('km'))) ?? t.km, vehicleId: fd.get('vehicleId'), work, workAuto: work === !!t.work ? t.workAuto : false };
     upsert('trips', nt);
     const r = data.readings.find(x => x.id === 'trip_' + t.id && !x.deleted);
     if (r && (nt.km !== t.km || nt.vehicleId !== t.vehicleId)) upsert('readings', { ...r, km: Math.round(r.km - t.km + nt.km), vehicleId: nt.vehicleId });
@@ -1842,7 +1961,7 @@ function placeForm(id) {
       <div class="f"><label>Afstand (meter)</label><input name="radius" type="number" inputmode="numeric" value="${p.radius || 400}"></div>
     </div>
     <div class="modal-actions">${id ? '<button type="button" class="btn danger" data-del>Slet</button>' : ''}<span class="spacer"></span>
-      <button type="button" class="btn" data-close>Annullér</button><button class="btn primary">Gem</button></div></form>`);
+      <button type="button" class="btn" data-close>Annuller</button><button class="btn primary">Gem</button></div></form>`);
   let map = null, mk = null, circ = null;
   const setPt = (lat, lon, label, zoom) => {
     p.lat = lat; p.lon = lon; if (label != null) p.label = label;
@@ -1910,19 +2029,19 @@ function workReport() {
   return fold('r-work', `🏢 Arbejdsture ${y}`, `<p class="muted small" style="margin-top:0">Til kørselsfradrag${rf.vehicle ? ' · ' + esc(vehicleName(rf.vehicle)) : ''}.</p>
     <div class="row no-print" style="margin-bottom:8px"><div class="chips">${years.map(x => `<button class="chip ${x === y ? 'on' : ''}" data-act="workYear" data-id="${x}">${x}</button>`).join('')}</div>
       <span class="spacer"></span><button class="btn" data-act="exportWorkCsv" data-id="${y}">⤓ CSV</button></div>
-    <div class="card scroll-x"><table class="t"><tr><th>Måned</th><th class="n">Ture</th><th class="n">Dage</th><th class="n">Km</th></tr>
-      ${ms.map(m => `<tr${m.trips ? '' : ' class="muted"'}><td>${m.name}</td><td class="n">${m.trips}</td><td class="n">${m.days}</td><td class="n">${m.trips ? fmtDec(m.km) : ''}</td></tr>`).join('')}
-      <tr><td><b>I alt</b></td><td class="n"><b>${tot.trips}</b></td><td class="n"><b>${tot.days}</b></td><td class="n"><b>${fmtDec(tot.km)}</b></td></tr></table>
+    <div class="card scroll-x"><table class="t"><tr><th>Måned</th><th class="n">Ture</th><th class="n">Dage</th><th class="n">${dU() === 'km' ? 'Km' : 'Mi'}</th></tr>
+      ${ms.map(m => `<tr${m.trips ? '' : ' class="muted"'}><td>${m.name}</td><td class="n">${m.trips}</td><td class="n">${m.days}</td><td class="n">${m.trips ? fmtDec(toD(m.km)) : ''}</td></tr>`).join('')}
+      <tr><td><b>I alt</b></td><td class="n"><b>${tot.trips}</b></td><td class="n"><b>${tot.days}</b></td><td class="n"><b>${fmtDec(toD(tot.km))}</b></td></tr></table>
       <p class="muted small" style="margin:8px 0 0">Ture = antal ture markeret Arbejde. Dage = antal forskellige dage med mindst én arbejdstur. ${live('places').length ? '' : '<a href="#/settings">Tilføj din arbejdsplads</a> for automatisk markering.'}</p></div>`, false, `${tot.trips} ture`);
 }
 function exportWorkCsv(year) {
   const ms = workMonths(year);
-  const dec = n => String(Math.round(n * 10) / 10).replace('.', ',');
-  const rows = [['Måned', 'Ture', 'Dage', 'Km'], ...ms.map(m => [m.name, m.trips, m.days, dec(m.km)]),
-    ['I alt', ms.reduce((a, m) => a + m.trips, 0), ms.reduce((a, m) => a + m.days, 0), dec(ms.reduce((a, m) => a + m.km, 0))], [], ['Dato', 'Start', 'Slut', 'Køretøj', 'Km', 'Titel']];
+  const dec = n => String(Math.round(toD(n) * 10) / 10).replace('.', LANG === 'en' ? '.' : ',');
+  const rows = [['Måned', 'Ture', 'Dage', dU() === 'km' ? 'Km' : 'Mi'].map(T), ...ms.map(m => [m.name, m.trips, m.days, dec(m.km)]),
+    [T('I alt'), ms.reduce((a, m) => a + m.trips, 0), ms.reduce((a, m) => a + m.days, 0), dec(ms.reduce((a, m) => a + m.km, 0))], [], ['Dato', 'Start', 'Slut', 'Køretøj', dU() === 'km' ? 'Km' : 'Mi', 'Titel'].map(T)];
   for (const t of workTrips(year).sort((a, b) => a.startTs - b.startTs)) rows.push([t.date, fmtTime(t.startTs), fmtTime(t.endTs), vehicleName(t.vehicleId), dec(t.km), t.title || '']);
   const csv = '﻿' + rows.map(r => r.map(v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
-  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `arbejdsture-${year}.csv`);
+  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${T('arbejdsture')}-${year}.csv`);
 }
 
 function allTripsMap(vid) {
@@ -1947,14 +2066,14 @@ function serviceTextOf(d) {
   if (!d.hasService) return 'Ingen service planlagt';
   const km = d.serviceKm != null, days = d.serviceDays != null;
   if (d.service === 2) {
-    if (km && d.serviceKm <= 0) return `Service overskredet med ${fmtNum(Math.round(-d.serviceKm))} km`;
+    if (km && d.serviceKm <= 0) return `Service overskredet med ${fmtNum(Math.round(toD(-d.serviceKm)))} ${dU()}`;
     if (days && d.serviceDays <= 0) return d.serviceDays === 0 ? 'Service i dag' : `Service overskredet med ${-d.serviceDays} dage`;
     return 'Service overskredet';
   }
   const warnKm = +(localStorage.getItem('aaWarnKm') || 1000);
-  if (km && (d.service === 0 || d.serviceKm <= warnKm)) return `Service om ${fmtNum(Math.round(d.serviceKm))} km`;
+  if (km && (d.service === 0 || d.serviceKm <= warnKm)) return `Service om ${fmtNum(Math.round(toD(d.serviceKm)))} ${dU()}`;
   if (days) return `Service om ${d.serviceDays} ${d.serviceDays === 1 ? 'dag' : 'dage'}`;
-  return `Service om ${fmtNum(Math.round(d.serviceKm))} km`;
+  return `Service om ${fmtNum(Math.round(toD(d.serviceKm)))} ${dU()}`;
 }
 function webDash(vid) {
   const v = byId('vehicles', vid); const d = { id: vid, name: v ? v.name : '', odo: -1, range: -1, fullRange: -1, tripKm: -1, service: 0, fuel: -1, hasService: false, serviceKm: null, serviceDays: null };
@@ -1984,14 +2103,14 @@ const Ride = {
         <span class="r-clock" id="rClock"></span><button class="r-close" data-close>✕ Luk</button></div>
       <div class="r-main">
         <div class="r-left">
-          <div class="r-sp"><b id="rSpeed">–</b><span>km/t</span></div>
+          <div class="r-sp"><b id="rSpeed">–</b><span>${spU()}</span></div>
           <div class="r-scale" id="rScale">${'<i></i>'.repeat(40)}</div>
-          <div class="r-ticks"><span>0</span><span>50</span><span>100</span><span>150</span><span>200</span></div>
+          <div class="r-ticks">${(MILES ? [0, 30, 60, 90, 120] : [0, 50, 100, 150, 200]).map(x => `<span>${x}</span>`).join('')}</div>
         </div>
         <div class="r-col">
-          <div class="r-box"><div class="r-l">KILOMETERTAL</div><div class="r-v"><b id="rOdo">–</b><small> km</small></div></div>
-          <div class="r-box"><div class="r-l">TUR</div><div class="r-v"><b id="rTrip">–</b><small> km</small></div></div>
-          <div class="r-box r-fuel" id="rFuelBox"><div class="r-fh"><div class="r-l">ANSLÅET RÆKKEVIDDE</div><div class="r-v"><b id="rRange">–</b><small> km</small></div></div>
+          <div class="r-box"><div class="r-l">KILOMETERTAL</div><div class="r-v"><b id="rOdo">–</b><small> ${dU()}</small></div></div>
+          <div class="r-box"><div class="r-l">TUR</div><div class="r-v"><b id="rTrip">–</b><small> ${dU()}</small></div></div>
+          <div class="r-box r-fuel" id="rFuelBox"><div class="r-fh"><div class="r-l">ANSLÅET RÆKKEVIDDE</div><div class="r-v"><b id="rRange">–</b><small> ${dU()}</small></div></div>
             <div class="r-fbar"><span>E</span><div class="r-segs" id="rSegs">${'<i></i>'.repeat(10)}</div><span>F</span></div></div>
         </div>
       </div>
@@ -2038,16 +2157,16 @@ const Ride = {
     if (!this.el) return;
     const set = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.textContent = t; };
     const fresh = Date.now() - this.fix < 5000 && this.speed >= 0;
-    const spd = fresh ? Math.round(this.speed < 3 ? 0 : this.speed) : -1;
+    const spd = fresh ? Math.round(this.speed < 3 ? 0 : toD(this.speed)) : -1;
     set('rSpeed', spd >= 0 ? String(spd) : '–');
-    const lit = spd > 0 ? Math.min(40, Math.round(spd / 200 * 40)) : 0;
+    const lit = spd > 0 ? Math.min(40, Math.round(spd / (MILES ? 120 : 200) * 40)) : 0;
     $$('#rScale i', el).forEach((s, i) => s.classList.toggle('on', i < lit));
     const nw = new Date(); set('rClock', String(nw.getHours()).padStart(2, '0') + ':' + String(nw.getMinutes()).padStart(2, '0'));
     set('rName', d.name || '');
-    set('rOdo', d.odo >= 0 ? fmtNum(Math.floor(d.odo)) : '–');
+    set('rOdo', d.odo >= 0 ? fmtNum(Math.floor(toD(d.odo))) : '–');
     const trip = d.tripKm >= 0 ? d.tripKm : this.meters / 1000;
-    set('rTrip', fmtDec(trip, 1));
-    set('rRange', d.range >= 0 ? fmtNum(Math.round(d.range / 5) * 5) : '–');
+    set('rTrip', fmtDec(toD(trip), 1));
+    set('rRange', d.range >= 0 ? fmtNum(Math.round(toD(d.range) / 5) * 5) : '–');
     const lvl = ['ok', 'soon', 'bad'];
     const fb = $('#rFuelBox', el); fb.dataset.l = d.fuel >= 0 ? lvl[d.fuel] : '';
     const full = d.fullRange > 0 ? d.fullRange : Math.max(d.range, 1);
@@ -2061,6 +2180,228 @@ const Ride = {
   }
 };
 function distM(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
+
+/* ---------- Overdragelse af et køretøj til en ny ejer (fra 2.3.0) ----------
+   En .motorphile-fil er en zip med manifest.json, data.json (kun dette køretøj), bilagene i files/ og en PDF-servicebog
+   til købere uden appen. Den deles via Androids del-menu (Quick Share, mail, Messenger …) og importeres under Køretøjer.
+   Kategorier gemmes som sprogneutrale nøgler (service, repair …), så filen virker på tværs af sprog. */
+const XFER_FORMAT = 1;
+const XFER_OPTS = [
+  ['entries', 'Service, reparationer og andre udgifter', true],
+  ['receipts', 'Kvitteringer og bilag til posterne', true],
+  ['docs', 'Dokumenter (instruktionsbog m.m.)', true],
+  ['reminders', 'Påmindelser (vedligeholdsplan)', true],
+  ['tires', 'Dæk', true],
+  ['parts', 'Reservedele', true],
+  ['readings', 'Kilometeraflæsninger', true],
+  ['costs', 'Beløb og priser', true],
+  ['fuel', 'Optankninger', false],
+  ['recurring', 'Faste udgifter (forsikring, afgifter)', false],
+  ['trips', 'Ture med GPS-spor', false],
+];
+const safeName = s => (String(s || 'koeretoej').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/æ/g, 'ae').replace(/ø/g, 'oe').replace(/å/g, 'aa')
+  .replace(/Æ/g, 'Ae').replace(/Ø/g, 'Oe').replace(/Å/g, 'Aa').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'koeretoej');
+async function loadZip() { if (!window.JSZip) await loadScript('lib/jszip.min.js'); return window.JSZip; }
+async function loadPdf() { if (!window.jspdf) await loadScript('lib/jspdf.umd.min.js'); return window.jspdf.jsPDF; }
+const isServiceEntry = e => e.type !== 'fuel' && !e.recurringId;
+
+function transferForm(vid) {
+  const v = byId('vehicles', vid); if (!v) return;
+  const count = { entries: live('entries').filter(e => e.vehicleId === vid && isServiceEntry(e)).length,
+    fuel: live('entries').filter(e => e.vehicleId === vid && e.type === 'fuel').length,
+    recurring: live('recurring').filter(r => r.vehicleId === vid).length, trips: live('trips').filter(t => t.vehicleId === vid).length,
+    reminders: live('reminders').filter(r => r.vehicleId === vid).length, tires: live('tires').filter(t => t.vehicleId === vid).length,
+    parts: live('parts').filter(p => p.vehicleId === vid).length, docs: filesOf('vehicle', vid).length,
+    readings: live('readings').filter(r => r.vehicleId === vid && !r.auto).length,
+    receipts: live('entries').filter(e => e.vehicleId === vid && isServiceEntry(e)).reduce((a, e) => a + filesOf('entry', e.id).length, 0) };
+  const m = modal('Overdrag køretøj', `<form>
+    <p class="small" style="margin-top:0">Lav en fil med historikken for <b>${esc(v.name)}</b>, som du kan sende til den nye ejer. Har køberen Motorphile, kan filen importeres under Køretøjer. Ellers kan køberen læse servicebogen (PDF), som ligger i filen.</p>
+    <div class="lbl" style="margin:10px 0 4px">Det kommer med</div>
+    ${XFER_OPTS.filter(([k]) => k === 'costs' || count[k]).map(([k, l, on]) => `<label class="check"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}> <span>${l}${count[k] ? ` <span class="muted small">(${count[k]})</span>` : ''}</span></label>`).join('')}
+    <p class="muted small">Ture er fra som standard, fordi GPS-sporene viser, hvor du bor og arbejder. Købs- og salgspris kommer aldrig med.</p>
+    <div class="modal-actions"><button type="button" class="btn" data-close>Annuller</button><button class="btn primary">📤 Del</button></div></form>`);
+  $('form', m).onsubmit = async ev => {
+    ev.preventDefault(); const fd = new FormData(ev.target);
+    const opt = Object.fromEntries(XFER_OPTS.map(([k]) => [k, fd.get(k) === 'on']));
+    const btn = $('.btn.primary', m); btn.disabled = true; btn.textContent = T('Pakker …');
+    try {
+      const { blob, name, missing } = await buildTransfer(v, opt);
+      await closeLayer();
+      if (missing) toast(`${missing} bilag kunne ikke hentes og er ikke med`, 4000);
+      await download(blob, name);
+    } catch (e) { console.error(e); btn.disabled = false; btn.textContent = '📤 ' + T('Del'); toast('Kunne ikke lave filen: ' + e.message, 5000); }
+  };
+}
+
+async function buildTransfer(v, opt) {
+  const JSZip = await loadZip();
+  const vid = v.id;
+  const strip = o => { if (opt.costs) return o; const c = { ...o }; delete c.cost; delete c.price; delete c.amount; return c; };
+  const veh = { ...v }; for (const k of ['btAddress', 'btName', 'kmFactor', 'buyPrice', 'sellPrice', 'estValue', 'buyDate', 'sellDate', 'buyKm', 'sellKm']) delete veh[k];
+  const entries = live('entries').filter(e => e.vehicleId === vid && ((opt.entries && isServiceEntry(e)) || (opt.fuel && e.type === 'fuel') || (opt.recurring && e.recurringId))).map(strip);
+  const reminders = opt.reminders ? live('reminders').filter(r => r.vehicleId === vid) : [];
+  const remIds = new Set(reminders.map(r => r.id));
+  entries.forEach(e => { e.reminderIds = (e.reminderIds || []).filter(id => remIds.has(id)); });
+  const trips = opt.trips ? live('trips').filter(t => t.vehicleId === vid) : [];
+  const tripIds = new Set(trips.map(t => t.id));
+  const out = {
+    vehicle: veh, entries, reminders, trips,
+    readings: live('readings').filter(r => r.vehicleId === vid && ((!r.auto && opt.readings) || (r.auto && tripIds.has(r.tripId)))),
+    tires: opt.tires ? live('tires').filter(t => t.vehicleId === vid).map(strip) : [],
+    parts: opt.parts ? live('parts').filter(p => p.vehicleId === vid).map(strip) : [],
+    recurring: opt.recurring ? live('recurring').filter(r => r.vehicleId === vid).map(strip) : [],
+    files: [],
+  };
+  const entryIds = new Set(entries.map(e => e.id));
+  const fileRecs = [...(opt.docs ? filesOf('vehicle', vid) : []), ...(opt.receipts ? live('files').filter(f => f.ownerType === 'entry' && entryIds.has(f.ownerId)) : [])];
+  const zip = new JSZip(); let missing = 0;
+  for (const f of fileRecs) {
+    try {
+      const b = await getBlob(f); const path = `files/${f.id}_${safeName(f.name.replace(/\.[^.]+$/, ''))}${(f.name.match(/\.[^.]+$/) || [''])[0]}`;
+      zip.file(path, b);
+      out.files.push({ id: f.id, name: f.name, mime: f.mime, size: f.size, ownerType: f.ownerType, ownerId: f.ownerId, kind: f.kind, label: f.label, addedAt: f.addedAt, path });
+    } catch (e) { console.warn('bilag', f.name, e); missing++; }
+  }
+  const dates = [...entries.map(e => e.date), ...out.readings.map(r => r.date)].sort();
+  const manifest = { app: 'Motorphile', formatVersion: XFER_FORMAT, appVersion: APP_VERSION, exported: nowIso(), lang: LANG,
+    summary: { name: v.name, entries: entries.filter(isServiceEntry).length, files: out.files.length, from: dates[0] || null, to: dates[dates.length - 1] || null } };
+  zip.file('manifest.json', JSON.stringify(manifest, null, 1));
+  zip.file('data.json', JSON.stringify(out));
+  try { zip.file(`${T('Servicebog')}-${safeName(v.name)}.pdf`, await serviceBookPdf(v, out, opt)); } catch (e) { console.warn('PDF', e); }
+  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+  return { blob, name: `${safeName(v.name)}.motorphile`, missing };
+}
+
+/* PDF-servicebog til købere uden appen (A4, standardskrift, så æ, ø, å, ä, ß, ñ m.fl. virker) */
+async function serviceBookPdf(v, d, opt) {
+  const jsPDF = await loadPdf();
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210, M = 16; let y = M;
+  const clean = s => String(s ?? '').replace(/[^\u0000-ÿ–—…·•’‘“”€]/g, '').trim();
+  const line = (txt, size = 10, style = 'normal', color = 20) => { doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(color); doc.text(clean(txt), M, y); y += size * 0.45; };
+  const need = h => { if (y + h > 285) { doc.addPage(); y = M; } };
+  doc.setFillColor(36, 37, 41); doc.rect(0, 0, W, 26, 'F'); doc.setFillColor(255, 122, 26); doc.rect(0, 26, W, 1.2, 'F');
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(clean(T('Servicebog')) + ' – ' + clean(v.name), M, 16);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(255, 160, 90); doc.text('Motorphile', W - M, 16, { align: 'right' });
+  y = 36;
+  const info = [[v.make, v.model, v.year].filter(Boolean).join(' '), v.plate ? T('Nummerplade') + ': ' + v.plate : '', v.vin ? 'VIN: ' + v.vin : '',
+    currentKm(v.id) != null ? T('Km-stand') + ': ' + fmtKm(currentKm(v.id)) + ' (' + fmtDate(lastKmDate(v.id)) + ')' : ''].filter(Boolean);
+  for (const s of info) line(s, 11);
+  y += 2; line(T('Udskrevet') + ' ' + fmtDate(today()), 9, 'normal', 110); y += 4;
+  // Historik
+  const es = d.entries.filter(e => e.type !== 'fuel').sort((a, b) => a.date.localeCompare(b.date) || (a.km || 0) - (b.km || 0));
+  const cols = [[T('Dato'), 24], [dU() === 'km' ? 'Km' : 'Mi', 20], [T('Beskrivelse'), opt.costs ? 76 : 98], [T('Værksted / sted'), 38], ...(opt.costs ? [[T('Beløb'), 20]] : [])];
+  const head = () => { need(10); doc.setFillColor(238, 240, 243); doc.rect(M, y - 4.5, W - 2 * M, 7, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(40);
+    let x = M + 1; cols.forEach(([h, w], i) => { if (opt.costs && i === cols.length - 1) doc.text(clean(h), W - M - 1, y, { align: 'right' }); else doc.text(clean(h), x, y); x += w; }); y += 5; };
+  line(T('Historik'), 13, 'bold'); y += 2;
+  if (!es.length) line(T('Ingen poster.'), 10, 'normal', 110);
+  else {
+    head();
+    for (const e of es) {
+      const t = TYPES[e.type] || TYPES.other;
+      const desc = doc.splitTextToSize(clean(entryTitle(e) === t.label ? T(t.label) : `${entryTitle(e)} (${T(t.label)})`) + (e.notes ? '\n' + clean(e.notes) : ''), cols[2][1] - 3);
+      const shop = doc.splitTextToSize(clean(e.workshop || ''), cols[3][1] - 3);
+      const h = Math.max(desc.length, shop.length, 1) * 4.2 + 2.2;
+      if (y + h > 285) { doc.addPage(); y = M + 4; head(); }
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(30);
+      let x = M + 1;
+      doc.text(clean(fmtDate(e.date)), x, y); x += cols[0][1];
+      doc.text(e.km != null ? clean(fmtNum(toD(e.km))) : '', x, y); x += cols[1][1];
+      doc.text(desc, x, y); x += cols[2][1];
+      doc.text(shop, x, y); x += cols[3][1];
+      if (opt.costs && e.cost != null) doc.text(clean(fmtKr(e.cost)), W - M - 1, y, { align: 'right' });
+      y += h; doc.setDrawColor(225); doc.line(M, y - 3.6, W - M, y - 3.6);
+    }
+  }
+  // Vedligeholdsplan
+  if (d.reminders.length) {
+    y += 4; need(20); line(T('Vedligeholdsplan'), 13, 'bold'); y += 2;
+    for (const r of d.reminders) {
+      const s = reminderStatus(r);
+      const iv = [r.intervalKm ? fmtKm(r.intervalKm) : '', r.intervalMonths ? r.intervalMonths + ' ' + T('mdr.') : ''].filter(Boolean).join(' / ');
+      const last = [s.lastDate ? fmtDate(s.lastDate) : '', s.lastKm != null ? fmtKm(s.lastKm) : ''].filter(Boolean).join(' · ');
+      need(10); line(`${r.name}  –  ${T('Interval')}: ${iv || '–'}`, 10, 'bold', 30);
+      line(`${T('Sidst udført')}: ${last || '–'}`, 9, 'normal', 90); y += 1.5;
+    }
+  }
+  // Dæk
+  if (d.tires.length) {
+    y += 4; need(20); line(T('Dæk'), 13, 'bold'); y += 2;
+    for (const t of d.tires.slice().sort((a, b) => (b.mountDate || '').localeCompare(a.mountDate || ''))) {
+      need(8); line(`${T(TIRE_POS[t.position] || '')}: ${[t.brand, t.model, t.size].filter(Boolean).join(' ')}${t.dot ? ' · DOT ' + t.dot : ''} · ${T('monteret')} ${fmtDate(t.mountDate)}${t.mountKm != null ? ' ' + T('ved') + ' ' + fmtKm(t.mountKm) : ''}${t.removeDate ? ' – ' + T('afmonteret') + ' ' + fmtDate(t.removeDate) : ''}`, 9, 'normal', 40);
+    }
+  }
+  // Fortsæt i appen
+  y += 8; need(18); doc.setDrawColor(255, 122, 26); doc.setLineWidth(0.6); doc.line(M, y - 4, W - M, y - 4);
+  line(T('Fortsæt historikken i Motorphile'), 11, 'bold', 30);
+  line(T('Importér .motorphile-filen under Køretøjer i appen, så følger hele historikken og bilagene med.'), 9, 'normal', 90);
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(150); doc.text(`${clean(v.name)} · ${i}/${pages}`, W - M, 292, { align: 'right' }); }
+  return doc.output('blob');
+}
+
+/* Import af en .motorphile-fil: forhåndsvisning, flet ind eller opret som nyt, nye ID'er til alle poster */
+async function importTransferFile(file) {
+  let zip, man, d;
+  try {
+    const JSZip = await loadZip();
+    zip = await JSZip.loadAsync(file);
+    man = JSON.parse(await zip.file('manifest.json').async('string'));
+    d = JSON.parse(await zip.file('data.json').async('string'));
+    if (man.app !== 'Motorphile' || !d.vehicle) throw new Error('Ukendt filformat');
+    if ((man.formatVersion || 1) > XFER_FORMAT) throw new Error('Filen er lavet med en nyere version af Motorphile. Opdatér appen først.');
+  } catch (e) { toast('Filen kunne ikke læses: ' + T(e.message || 'Ukendt filformat'), 5000); return; }
+  const v = d.vehicle; const s = man.summary || {};
+  const norm = x => String(x || '').replace(/\s+/g, '').toUpperCase();
+  const match = live('vehicles').find(x => (v.vin && norm(x.vin) === norm(v.vin)) || (v.plate && norm(x.plate) === norm(v.plate)));
+  const years = s.from ? (s.from.slice(0, 4) === (s.to || '').slice(0, 4) ? s.from.slice(0, 4) : `${s.from.slice(0, 4)}–${(s.to || '').slice(0, 4)}`) : '';
+  const m = modal('Importér køretøj', `<div class="card" style="margin:0 0 12px"><h3>${vIcon(v)} ${esc(v.name)}</h3>
+      <div class="muted small" style="margin-top:4px">${esc([v.make, v.model, v.year].filter(Boolean).join(' '))}${v.plate ? ' · ' + esc(v.plate) : ''}</div>
+      <p style="margin:8px 0 0">${[`${d.entries.filter(isServiceEntry).length} serviceposter`, `${d.files.length} bilag`, years].filter(Boolean).join(' · ')}</p>
+      ${d.trips.length ? `<p class="muted small" style="margin:4px 0 0">${d.trips.length} ture</p>` : ''}</div>
+    ${match ? `<p class="small">Der findes allerede et køretøj med samme ${v.vin && norm(match.vin) === norm(v.vin) ? 'stelnummer' : 'nummerplade'}: <b>${esc(match.name)}</b>.</p>
+      <label class="check"><input type="radio" name="how" value="merge" checked> Flet ind i ${esc(match.name)}</label>
+      <label class="check"><input type="radio" name="how" value="new"> Opret som nyt køretøj</label>` : ''}
+    <div class="modal-actions"><button class="btn" data-close>Annuller</button><button class="btn primary" data-imp>📥 Importér</button></div>`);
+  $('[data-imp]', m).onclick = async () => {
+    const merge = match && $('input[name=how]:checked', m)?.value === 'merge';
+    const btn = $('[data-imp]', m); btn.disabled = true;
+    try {
+      const newVid = await applyTransfer(zip, d, merge ? match.id : null);
+      await closeLayer(); location.hash = '#/v/' + newVid; render();
+      toast(merge ? 'Historikken er flettet ind' : 'Køretøjet er importeret');
+    } catch (e) { console.error(e); btn.disabled = false; toast('Import fejlede: ' + e.message, 5000); }
+  };
+}
+async function applyTransfer(zip, d, intoVid) {
+  const map = {}; const nid = old => old == null ? old : (map[old] || (map[old] = uid()));
+  const vid = intoVid || uid();
+  if (!intoVid) upsert('vehicles', { ...d.vehicle, id: vid, createdAt: nowIso(), importedAt: nowIso() });
+  for (const r of d.reminders || []) upsert('reminders', { ...r, id: nid(r.id), vehicleId: vid });
+  for (const r of d.recurring || []) upsert('recurring', { ...r, id: nid(r.id), vehicleId: vid });
+  for (const t of d.trips || []) upsert('trips', { ...t, id: nid(t.id), vehicleId: vid, work: false, workAuto: false });
+  for (const e of d.entries || []) {
+    // Betalinger fra faste udgifter har et fast id (rec_<udgift>_<dato>), så de ikke oprettes to gange
+    const id = e.recurringId && map[e.recurringId] ? `rec_${map[e.recurringId]}_${e.date}` : nid(e.id);
+    upsert('entries', { ...e, id, vehicleId: vid, recurringId: e.recurringId ? map[e.recurringId] || null : undefined, reminderIds: (e.reminderIds || []).map(x => map[x]).filter(Boolean) });
+    map[e.id] = id;
+  }
+  for (const r of d.readings || []) {
+    const tid = r.tripId ? map[r.tripId] : null;
+    upsert('readings', { ...r, id: tid ? 'trip_' + tid : nid(r.id), vehicleId: vid, tripId: tid || undefined });
+  }
+  for (const t of d.tires || []) upsert('tires', { ...t, id: nid(t.id), vehicleId: vid });
+  for (const p of d.parts || []) upsert('parts', { ...p, id: nid(p.id), vehicleId: vid });
+  for (const f of d.files || []) {
+    const zf = f.path && zip.file(f.path); if (!zf) continue;
+    const owner = f.ownerType === 'vehicle' ? vid : map[f.ownerId]; if (!owner) continue;
+    const blob = new Blob([await zf.async('arraybuffer')], { type: f.mime || 'application/octet-stream' });
+    const id = uid(); await DB.set('blobs', id, blob);
+    upsert('files', { id, name: f.name, mime: f.mime, size: blob.size, ownerType: f.ownerType, ownerId: owner, kind: f.kind, label: f.label || '', driveId: null, addedAt: f.addedAt || nowIso() });
+  }
+  generateRecurring(); await persist();
+  return vid;
+}
 
 /* ---------- Handlinger ---------- */
 function doPrint() {
@@ -2103,15 +2444,17 @@ const ACT = {
   manualTrip: async d => { const v = byId('vehicles', d.id); await NH.startTrip({ address: 'MANUAL-' + v.id, name: v.name }); toast('Tur startet – kør en tur, og tryk Stop bagefter'); setTimeout(() => renderAutoLog(v), 1200); },
   stopTrip: async d => { await NH.stopTrip(); toast('Tur stoppet'); setTimeout(async () => { await importTrips(); const v = byId('vehicles', d.id); if (v) renderAutoLog(v); }, 1500); },
   theme: d => { setTheme(d.id); render(); },
-  toggleTheme: () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); if (currentRoute().name === 'settings') render(); },
+  setLang: d => { localStorage.setItem('lang', d.id); location.reload(); },
+  setUnits: d => { localStorage.setItem('units', d.id); location.reload(); },
   print: () => doPrint(),
+  transfer: d => transferForm(d.id),
   ride: () => Ride.open(),
   connect: () => connectDrive(),
   syncNow: () => (Drive.hasToken() || IS_NATIVE) ? Sync.run().then(render) : connectDrive(),
-  syncPill: () => { if (Sync.state === 'auth') connectDrive(); else if (Sync.state === 'local') location.hash = '#/settings'; else Sync.run().then(render); },
+  syncPill: () => syncInfo(),
   disconnect: () => { if (!confirm('Afbryd forbindelsen til Google Drive? Data bliver liggende både på denne enhed og på Drive.')) return;
     Drive.logout(); localStorage.removeItem('mode'); Drive.ids = {}; Drive.saveIds(); Sync.set('local'); render(); },
-  exportJson: () => download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `motorist-backup-${today()}.json`),
+  exportJson: () => download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `motorphile-backup-${today()}.json`),
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
