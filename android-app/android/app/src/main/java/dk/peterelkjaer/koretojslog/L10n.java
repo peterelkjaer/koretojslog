@@ -25,7 +25,7 @@ public final class L10n {
         T.put("kmh", new String[] { "km/t", "km/h", "km/h", "km/h" });
         T.put("mph", new String[] { "mph", "mph", "mph", "mph" });
         T.put("noService", new String[] { "Ingen service planlagt", "No service planned", "Kein Service geplant", "Sin servicio previsto" });
-        T.put("overKm", new String[] { "Service overskredet med %s km", "Service overdue by %s km", "Service %s km überfällig", "Servicio vencido por %s km" });
+        T.put("overKm", new String[] { "Service overskredet med %s km", "Service overdue by %s km", "Service %s km überfällig", "Servicio vencido hace %s km" });
         T.put("overDays", new String[] { "Service overskredet med %s dage", "Service overdue by %s days", "Service %s Tage überfällig", "Servicio vencido hace %s días" });
         T.put("over", new String[] { "Service overskredet", "Service overdue", "Service überfällig", "Servicio vencido" });
         T.put("today", new String[] { "Service i dag", "Service today", "Service heute", "Servicio hoy" });

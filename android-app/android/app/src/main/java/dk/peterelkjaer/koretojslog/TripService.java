@@ -205,6 +205,7 @@ public class TripService extends Service {
             if (l.hasSpeed()) trip.maxSpeed = Math.max(trip.maxSpeed, l.getSpeed());
         }
         trip.points.add(new double[]{l.getLatitude(), l.getLongitude()});
+        activeMeters = trip.meters;   // til Android Auto og Ride Mode ved hver position (før 2.3.1 kun hvert 30. sek.)
         trip.lastUpdate = System.currentTimeMillis();
         last = l;
         long now = System.currentTimeMillis();

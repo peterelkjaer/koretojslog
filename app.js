@@ -1,7 +1,7 @@
 /* Motorphile (tidl. Motorist og Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -172,6 +172,25 @@ async function download(blob, name) {
     return;
   }
   downloadWeb(blob, name);
+}
+/* Flere filer i én deling (fx .motorphile-filen og servicebogen som PDF) */
+async function downloadMany(items) {
+  if (IS_NATIVE) {
+    try {
+      const files = [];
+      for (const { blob, name } of items) {
+        const safe = name.replace(/[\\/:*?"<>|]/g, '_');
+        files.push((await NFs.writeFile({ path: safe, data: await blobToBase64(blob), directory: 'CACHE' })).uri);
+      }
+      await NShare.share({ title: items[0].name, files, dialogTitle: 'Gem eller del' });
+    } catch (e) { if (!/cancel/i.test(e.message || '')) toast('Kunne ikke dele filen: ' + e.message, 4000); }
+    return;
+  }
+  const fl = items.map(({ blob, name }) => new File([blob], name, { type: blob.type || 'application/octet-stream' }));
+  if (navigator.canShare && navigator.canShare({ files: fl })) {
+    try { await navigator.share({ files: fl, title: items[0].name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  items.forEach(({ blob, name }) => downloadWeb(blob, name));
 }
 function downloadWeb(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); }
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Kunne ikke hente ' + src)); document.head.appendChild(s); }); }
@@ -2215,7 +2234,7 @@ function transferForm(vid) {
     readings: live('readings').filter(r => r.vehicleId === vid && !r.auto).length,
     receipts: live('entries').filter(e => e.vehicleId === vid && isServiceEntry(e)).reduce((a, e) => a + filesOf('entry', e.id).length, 0) };
   const m = modal('Overdrag køretøj', `<form>
-    <p class="small" style="margin-top:0">Lav en fil med historikken for <b>${esc(v.name)}</b>, som du kan sende til den nye ejer. Har køberen Motorphile, kan filen importeres under Køretøjer. Ellers kan køberen læse servicebogen (PDF), som ligger i filen.</p>
+    <p class="small" style="margin-top:0">Lav en fil med historikken for <b>${esc(v.name)}</b>, som du kan sende til den nye ejer. Har køberen Motorphile, kan filen importeres under Køretøjer. Ellers kan køberen læse servicebogen (PDF), som deles med som en separat fil.</p>
     <div class="lbl" style="margin:10px 0 4px">Det kommer med</div>
     ${XFER_OPTS.filter(([k]) => k === 'costs' || count[k]).map(([k, l, on]) => `<label class="check"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}> <span>${l}${count[k] ? ` <span class="muted small">(${count[k]})</span>` : ''}</span></label>`).join('')}
     <p class="muted small">Ture er fra som standard, fordi GPS-sporene viser, hvor du bor og arbejder. Købs- og salgspris kommer aldrig med.</p>
@@ -2225,10 +2244,11 @@ function transferForm(vid) {
     const opt = Object.fromEntries(XFER_OPTS.map(([k]) => [k, fd.get(k) === 'on']));
     const btn = $('.btn.primary', m); btn.disabled = true; btn.textContent = T('Pakker …');
     try {
-      const { blob, name, missing } = await buildTransfer(v, opt);
+      const { blob, name, missing, pdf, pdfName } = await buildTransfer(v, opt);
       await closeLayer();
       if (missing) toast(`${missing} bilag kunne ikke hentes og er ikke med`, 4000);
-      await download(blob, name);
+      // Fra 2.3.1 deles servicebogen også som en separat PDF, så en køber uden Motorphile kan åbne den direkte
+      await downloadMany(pdf ? [{ blob, name }, { blob: pdf, name: pdfName }] : [{ blob, name }]);
     } catch (e) { console.error(e); btn.disabled = false; btn.textContent = '📤 ' + T('Del'); toast('Kunne ikke lave filen: ' + e.message, 5000); }
   };
 }
@@ -2267,9 +2287,10 @@ async function buildTransfer(v, opt) {
     summary: { name: v.name, entries: entries.filter(isServiceEntry).length, files: out.files.length, from: dates[0] || null, to: dates[dates.length - 1] || null } };
   zip.file('manifest.json', JSON.stringify(manifest, null, 1));
   zip.file('data.json', JSON.stringify(out));
-  try { zip.file(`${T('Servicebog')}-${safeName(v.name)}.pdf`, await serviceBookPdf(v, out, opt)); } catch (e) { console.warn('PDF', e); }
+  const pdfName = `${T('Servicebog')}-${safeName(v.name)}.pdf`; let pdf = null;
+  try { pdf = await serviceBookPdf(v, out, opt); zip.file(pdfName, pdf); } catch (e) { console.warn('PDF', e); }
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-  return { blob, name: `${safeName(v.name)}.motorphile`, missing };
+  return { blob, name: `${safeName(v.name)}.motorphile`, missing, pdf, pdfName };
 }
 
 /* PDF-servicebog til købere uden appen (A4, standardskrift, så æ, ø, å, ä, ß, ñ m.fl. virker) */
