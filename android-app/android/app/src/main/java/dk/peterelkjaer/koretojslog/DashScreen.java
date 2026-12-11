@@ -143,18 +143,21 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
 
     private void render(Canvas c) {
         c.drawColor(BG);
-        Rect a = visible != null && !visible.isEmpty() ? visible : new Rect(0, 0, width, height);
+        Rect v = visible != null && !visible.isEmpty() ? visible : new Rect(0, 0, width, height);
+        // Den synlige flade starter under Android Autos knap ("Motorphile") øverst til højre, selvom knappen kun
+        // dækker hjørnet og skjules efter lidt tid. Fra 2.3.1 bruges hele højden; uret står derfor til venstre.
+        Rect a = new Rect(v.left, 0, v.right, v.bottom);
         int aw = a.width(), ah = a.height();
         if (aw <= 0 || ah <= 0) return;
         CarData.Dash d = CarData.compute(getCarContext());
         final String lg = d.lang, un = d.units, kmh = L10n.miles(un) ? "mph" : L10n.t(lg, "kmh"), du = L10n.distUnit(un);
         evaluateSounds(d);
         float u = Math.min(ah / 480f, aw / 800f);           // én enhed = 1 px i designets 800×480
-        float pad = 16 * u, L = a.left + pad, RT = a.right - pad, T = a.top + 14 * u, B = a.bottom - 14 * u;
+        float pad = 16 * u, L = a.left + pad, RT = a.right - pad, T = a.top + 12 * u, B = a.bottom - 12 * u;
         p.setStyle(Paint.Style.FILL);
 
-        // ---- Statuslinje: lamper til venstre, ur til højre ----
-        float barH = 34 * u, lampW = 40 * u;
+        // ---- Statuslinje: lamper og ur til venstre ----
+        float barH = 38 * u, lampW = 46 * u;
         RectF lamp = new RectF(L, T, L + lampW, T + barH);
         // Lampen lyser kun, når service kræver opmærksomhed (gul/rød); ellers er den slukket
         if (d.hasService && d.service >= 1) drawLamp(c, lamp, R.drawable.ic_service, lampColor(d.service), BG, u);
@@ -162,8 +165,9 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         lamp.offset(lampW + 10 * u, 0);
         if (d.fuel >= 1) drawLamp(c, lamp, R.drawable.ic_fuel, lampColor(d.fuel), BG, u);
         else drawLamp(c, lamp, R.drawable.ic_fuel, LAMP_OFF, ICON_OFF, u);
-        p.setTypeface(semi); p.setTextSize(24 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(clock.format(new Date()), RT, T + barH / 2 + 24 * u * 0.36f, p);
+        // Uret står lige efter lamperne (fra 2.3.1), så det aldrig ligger under Android Autos knap til højre
+        p.setTypeface(semi); p.setTextSize(28 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText(clock.format(new Date()), lamp.right + 18 * u, T + barH / 2 + 28 * u * 0.36f, p);
         float lineY = T + barH + 8 * u;
         p.setColor(LINE); p.setStrokeWidth(Math.max(1, u)); c.drawLine(L, lineY, RT, lineY, p);
 
@@ -182,11 +186,12 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
 
         // ---- Hovedområdet ----
         float mt = lineY + 12 * u, mb = svc.top - 12 * u, mh = mb - mt;
-        float colW = Math.min(aw * 0.42f, Math.max(290 * u, aw * 0.36f));
+        // Højre kolonne er bredere fra 2.3.1, så tallene kan blive store; hastigheden får lidt mindre plads
+        float colW = aw * 0.46f;
         float colL = RT - colW;
 
         // Højre kolonne: kilometertal, tur, rækkevidde
-        float gap = 10 * u, unitH = (mh - 2 * gap) / 3.3f;
+        float gap = 10 * u, unitH = (mh - 2 * gap) / 3.25f;
         RectF b1 = new RectF(colL, mt, RT, mt + unitH), b2 = new RectF(colL, b1.bottom + gap, RT, b1.bottom + gap + unitH),
             b3 = new RectF(colL, b2.bottom + gap, RT, mb);
         valueBox(c, b1, L10n.t(lg, "odo"), d.odo >= 0 ? L10n.fmt(lg, Math.floor(L10n.dist(un, d.odo)), 0) : "–", du, ORANGE, TEXT, u);
@@ -238,16 +243,19 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
         p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
         float x = b.left + 16 * u, inner = b.width() - 32 * u;
-        float valS = Math.min(38 * u, (b.height() - 16 * u) * 0.62f), labS = Math.min(16 * u, valS * 0.45f);
-        float total = labS + 4 * u + valS * 0.75f, top = b.top + (b.height() - total) / 2;
-        p.setTypeface(semi); p.setTextSize(labS); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
-        c.drawText(label, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
-        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor);
-        float vw = p.measureText(value); p.setTypeface(semi); p.setTextSize(valS * 0.47f); float uw = p.measureText(" " + unit);
+        // Fra 2.3.1: tallet fylder feltet (ingen fast loftgrænse) og etiketten er større, så begge kan læses under kørsel
+        float valS = (b.height() - 12 * u) * 0.66f;
+        p.setTypeface(bold); p.setTextSize(valS);
+        float vw = p.measureText(value); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = p.measureText(" " + unit);
         if (vw + uw > inner) { float k = inner / (vw + uw); valS *= k; vw *= k; uw *= k; }
-        float vy = top + labS + 4 * u + valS * 0.75f;
+        float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
+        p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(label, labS, inner); labS = p.getTextSize();
+        float total = labS + 6 * u + valS * 0.75f, top = b.top + (b.height() - total) / 2;
+        p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText(label, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
+        float vy = top + labS + 6 * u + valS * 0.75f;
         p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(value, x, vy, p);
-        p.setTypeface(semi); p.setTextSize(valS * 0.47f); p.setColor(DIM); c.drawText(" " + unit, x + vw, vy, p);
+        p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(" " + unit, x + vw, vy, p);
     }
 
     private void drawRangeBox(Canvas c, RectF b, CarData.Dash d, int stripe, int valColor, float u) {
@@ -255,21 +263,24 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
         float x = b.left + 16 * u, r = b.right - 16 * u, inner = r - x;
         // Label øverst, tallet under og E–F-bjælken nederst (samme opbygning som de andre felter)
-        float barH = 14 * u, gapV = 8 * u;
-        float valS = Math.min(38 * u, (b.height() - barH - 2 * gapV - 20 * u) * 0.62f), labS = Math.min(16 * u, valS * 0.45f);
-        float total = labS + 4 * u + valS * 0.75f + gapV + barH, top = b.top + (b.height() - total) / 2;
-        p.setTypeface(semi); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT); p.setLetterSpacing(0.12f);
-        String rl = L10n.t(d.lang, "range");
-        fit(rl, labS, inner);
-        c.drawText(rl, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
+        float barH = 16 * u, gapV = 10 * u;
         String v = d.range >= 0 ? L10n.fmt(d.lang, Math.round(L10n.dist(d.units, d.range) / 5.0) * 5, 0) : "–";
-        float vy = top + labS + 4 * u + valS * 0.75f;
+        float valS = (b.height() - barH - gapV - 12 * u) * 0.62f;
+        p.setTypeface(bold); p.setTextSize(valS);
+        float vw = p.measureText(v); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = p.measureText(" " + L10n.distUnit(d.units));
+        if (vw + uw > inner) { float k = inner / (vw + uw); valS *= k; vw *= k; }
+        float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
+        String rl = L10n.t(d.lang, "range");
+        p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(rl, labS, inner); labS = p.getTextSize();
+        float total = labS + 6 * u + valS * 0.75f + gapV + barH, top = b.top + (b.height() - total) / 2;
+        p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText(rl, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
+        float vy = top + labS + 6 * u + valS * 0.75f;
         p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, x, vy, p);
-        float vw = p.measureText(v);
-        p.setTypeface(semi); p.setTextSize(valS * 0.47f); p.setColor(DIM); c.drawText(" " + L10n.distUnit(d.units), x + vw, vy, p);
+        p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(" " + L10n.distUnit(d.units), x + vw, vy, p);
         // E [10 segmenter] F
         float sy = vy + gapV;
-        p.setTypeface(semi); p.setTextSize(15 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
+        p.setTypeface(semi); p.setTextSize(18 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
         c.drawText("E", x, sy + barH * 0.85f, p);
         float ew = p.measureText("E") + 6 * u; p.setTextAlign(Paint.Align.RIGHT); c.drawText("F", r, sy + barH * 0.85f, p);
         float fw = p.measureText("F") + 6 * u;
@@ -286,7 +297,7 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
 
     private void drawLamp(Canvas c, RectF r, int icon, int bg, int fg, float u) {
         p.setColor(bg); c.drawRoundRect(r, 7 * u, 7 * u, p);
-        float isz = 22 * u;
+        float isz = 26 * u;
         icon(c, icon, r.centerX() - isz / 2, r.centerY() - isz / 2, isz, fg);
     }
 

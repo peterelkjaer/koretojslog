@@ -4,6 +4,7 @@
    Tekst, der ikke står her, vises på dansk. Nye tekster i appen skal føjes til her.
    Nyt sprog: tilføj en fjerde værdi i hver linje og sproget i LANGS/LIDX i app.js (og L10n.java til Android Auto). */
 window.I18N = {
+  "1 år": ["1 year","1 Jahr","1 año"],
 
   // Generelt, navigation og knapper
   "Oversigt": ["Overview","Übersicht","Resumen"],
@@ -148,7 +149,7 @@ window.I18N = {
   "OK": ["OK","OK","OK"],
   "Mangler start": ["Missing start","Startwert fehlt","Falta inicio"],
   "Skal ordnes nu": ["Needs attention now","Jetzt erledigen","Requiere atención ya"],
-  "Snart tid": ["Due soon","Bald fällig","Pronto toca"],
+  "Snart tid": ["Due soon","Bald fällig","Toca pronto"],
   "Alt i orden": ["All good","Alles in Ordnung","Todo en orden"],
   "Mangler oplysninger": ["Missing information","Angaben fehlen","Faltan datos"],
   "Intet vedligehold oprettet": ["No maintenance set up","Keine Wartung angelegt","Sin mantenimiento configurado"],
@@ -174,10 +175,10 @@ window.I18N = {
   "Udgifter i alt": ["Total expenses","Ausgaben gesamt","Gastos totales"],
   "Salgspris": ["Sale price","Verkaufspreis","Precio de venta"],
   "Anslået værdi i dag": ["Estimated value today","Geschätzter Wert heute","Valor estimado hoy"],
-  "Ejet i": ["Owned for","Im Besitz seit","En propiedad durante"],
+  "Ejet i": ["Owned for","Besitzdauer","En propiedad durante"],
   "Ejet indtil nu": ["Owned so far","Bisher im Besitz","En propiedad hasta ahora"],
   "Pr. måned": ["Per month","Pro Monat","Al mes"],
-  "Kørt i ejertiden": ["Driven while owned","Gefahren im Besitz","Recorrido en propiedad"],
+  "Kørt i ejertiden": ["Driven while owned","In der Besitzzeit gefahren","Recorrido como propietario"],
   "Tip: Angiv en anslået værdi i dag (✏️ Rediger), så tæller værditabet med i stedet for hele købsprisen.": ["Tip: Enter an estimated value today (✏️ Edit) so depreciation counts instead of the full purchase price.","Tipp: Gib einen geschätzten heutigen Wert an (✏️ Bearbeiten), dann zählt der Wertverlust statt des ganzen Kaufpreises.","Consejo: indica un valor estimado actual (✏️ Editar) para contar la depreciación en lugar del precio de compra completo."],
   "Angiv købsdato for at se pris pr. måned.": ["Enter the purchase date to see the cost per month.","Gib das Kaufdatum an, um die Kosten pro Monat zu sehen.","Indica la fecha de compra para ver el coste al mes."],
 
@@ -236,7 +237,7 @@ window.I18N = {
   "Salgsdato": ["Sale date","Verkaufsdatum","Fecha de venta"],
   "Salgspris (kr.)": ["Sale price (DKK)","Verkaufspreis (DKK)","Precio de venta (DKK)"],
   "Km-stand ved salg": ["Odometer at sale","Km-Stand beim Verkauf","Kilometraje en la venta"],
-  "og al dens historik, påmindelser og bilag?": ["and all its history, reminders and attachments?","und den gesamten Verlauf, Erinnerungen und Belege löschen?","y todo su historial, recordatorios y adjuntos?"],
+  "og al dens historik, påmindelser og bilag?": ["and all its history, reminders and attachments?","samt Verlauf, Erinnerungen und Belegen?","y todo su historial, recordatorios y adjuntos?"],
 
   // Formularer: udgift
   "Rediger registrering": ["Edit entry","Eintrag bearbeiten","Editar registro"],
@@ -327,7 +328,7 @@ window.I18N = {
   "Ingen aktive køretøjer.": ["No active vehicles.","Keine aktiven Fahrzeuge.","No hay vehículos activos."],
   "Ingen køretøjer endnu.": ["No vehicles yet.","Noch keine Fahrzeuge.","Aún no hay vehículos."],
   "Solgte køretøjer": ["Sold vehicles","Verkaufte Fahrzeuge","Vehículos vendidos"],
-  "ejet": ["owned","Besitz","en propiedad"],
+  "ejet": ["owned","im Besitz","en propiedad"],
   "Importér fra fil": ["Import from file","Aus Datei importieren","Importar desde archivo"],
   "Køretøjet findes ikke.": ["The vehicle does not exist.","Das Fahrzeug existiert nicht.","El vehículo no existe."],
   "Historik": ["History","Verlauf","Historial"],
@@ -654,7 +655,7 @@ window.I18N = {
   "TUR": ["TRIP","FAHRT","VIAJE"],
   "ANSLÅET RÆKKEVIDDE": ["ESTIMATED RANGE","GESCHÄTZTE REICHWEITE","AUTONOMÍA ESTIMADA"],
   "Ingen service planlagt": ["No service planned","Kein Service geplant","Sin servicio previsto"],
-  "Service overskredet med": ["Service overdue by","Service überfällig um","Servicio vencido por"],
+  "Service overskredet med": ["Service overdue by","Service überfällig um","Servicio vencido hace"],
   "Service overskredet": ["Service overdue","Service überfällig","Servicio vencido"],
   "Service i dag": ["Service today","Service heute","Servicio hoy"],
   "Du har kun ét køretøj": ["You only have one vehicle","Du hast nur ein Fahrzeug","Solo tienes un vehículo"],
@@ -663,7 +664,7 @@ window.I18N = {
   // Overdragelse
   "Overdrag køretøj": ["Transfer vehicle","Fahrzeug übergeben","Transferir vehículo"],
   "Lav en fil med historikken for": ["Create a file with the history of","Erstelle eine Datei mit dem Verlauf von","Crea un archivo con el historial de"],
-  "som du kan sende til den nye ejer. Har køberen Motorphile, kan filen importeres under Køretøjer. Ellers kan køberen læse servicebogen (PDF), som ligger i filen.": ["which you can send to the new owner. If the buyer has Motorphile, the file can be imported under Vehicles. Otherwise the buyer can read the service book (PDF) inside the file.","die du dem neuen Besitzer schicken kannst. Hat der Käufer Motorphile, kann er die Datei unter Fahrzeuge importieren. Sonst kann er das Serviceheft (PDF) in der Datei lesen.","que puedes enviar al nuevo propietario. Si el comprador tiene Motorphile, puede importarlo en Vehículos. Si no, puede leer el libro de mantenimiento (PDF) incluido."],
+  "som du kan sende til den nye ejer. Har køberen Motorphile, kan filen importeres under Køretøjer. Ellers kan køberen læse servicebogen (PDF), som deles med som en separat fil.": ["which you can send to the new owner. If the buyer has Motorphile, the file can be imported under Vehicles. Otherwise the buyer can read the service book (PDF), which is shared as a separate file.","die du dem neuen Besitzer schicken kannst. Hat der Käufer Motorphile, kann er die Datei unter Fahrzeuge importieren. Sonst kann er das Serviceheft (PDF) lesen, das als separate Datei mitgeschickt wird.","que puedes enviar al nuevo propietario. Si el comprador tiene Motorphile, puede importar el archivo en Vehículos. Si no, puede leer el libro de mantenimiento (PDF), que se envía como archivo aparte."],
   "Det kommer med": ["Included","Enthalten","Se incluye"],
   "Service, reparationer og andre udgifter": ["Service, repairs and other expenses","Service, Reparaturen und andere Ausgaben","Servicio, reparaciones y otros gastos"],
   "Kvitteringer og bilag til posterne": ["Receipts and attachments for the entries","Quittungen und Belege zu den Einträgen","Recibos y adjuntos de los registros"],
@@ -703,5 +704,5 @@ window.I18N = {
   "øverst.": ["at the top.","oben.","arriba."],
   "liter": ["litres","Liter","litros"],
   "gallon": ["gallons","Gallonen","galones"],
-  "aflæst": ["as of","Stand","a"],
+  "aflæst": ["as of","Stand","leído el"],
 };
