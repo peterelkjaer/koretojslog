@@ -1,5 +1,5 @@
 // Service worker: gør appen installerbar og brugbar offline.
-const VERSION = 'kl-v18';
+const VERSION = 'kl-v19';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lang.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',
   'fonts/ChakraPetch-SemiBold.ttf', 'fonts/ChakraPetch-Bold.ttf'];
