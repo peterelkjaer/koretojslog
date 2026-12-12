@@ -34,12 +34,10 @@ import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.Priority;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.Locale;
 
 /**
- * Ride Mode i Android Auto, design F "Adventure-TFT": statuslinje med lamper og ur, stor hastighed
+ * Ride Mode i Android Auto, design F "Adventure-TFT": statuslinje med lamper (intet ur fra 2.3.2; Android Auto viser sit eget), stor hastighed
  * med fartskala, felter med kilometertal, tur og rækkevidde og en servicebjælke i bunden.
  * Tegnes direkte på skærmen (navigationsapp-skabelon), så hastigheden opdateres live.
  */
@@ -61,7 +59,7 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     private long lastFix = 0;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Typeface bold, semi;
-    private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.ROOT);
+    private final Rect tb = new Rect();
 
     public DashScreen(@NonNull CarContext carContext) {
         super(carContext);
@@ -165,9 +163,7 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         lamp.offset(lampW + 10 * u, 0);
         if (d.fuel >= 1) drawLamp(c, lamp, R.drawable.ic_fuel, lampColor(d.fuel), BG, u);
         else drawLamp(c, lamp, R.drawable.ic_fuel, LAMP_OFF, ICON_OFF, u);
-        // Uret står lige efter lamperne (fra 2.3.1), så det aldrig ligger under Android Autos knap til højre
-        p.setTypeface(semi); p.setTextSize(28 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
-        c.drawText(clock.format(new Date()), lamp.right + 18 * u, T + barH / 2 + 28 * u * 0.36f, p);
+        // Intet ur fra 2.3.2: Android Auto viser altid klokken selv
         float lineY = T + barH + 8 * u;
         p.setColor(LINE); p.setStrokeWidth(Math.max(1, u)); c.drawLine(L, lineY, RT, lineY, p);
 
@@ -200,7 +196,8 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         drawRangeBox(c, b3, d, d.fuel >= 1 ? fc : ORANGE, fc, u);
 
         // Venstre: hastighed, km/t og fartskala
-        float lL = L, lR = colL - 20 * u, lw = lR - lL;
+        // Fra 2.3.2: større mellemrum til højre kolonne, så "km/t" aldrig rører feltkanten
+        float lL = L, lR = colL - 32 * u, lw = lR - lL;
         boolean fresh = System.currentTimeMillis() - lastFix < 5000 && speedKmh >= 0;
         int spd = fresh ? Math.round(speedKmh < 3 ? 0 : (float) L10n.dist(un, speedKmh)) : -1;
         String sp = spd >= 0 ? String.valueOf(spd) : "–";
@@ -209,15 +206,16 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         // Tallet fylder hele venstre side (højden), og skrumper kun, hvis bredden ikke slår til
         float S = (mh - below) / 0.76f;
         float unitW;
-        { p.setTypeface(semi); p.setTextSize(28 * u); unitW = p.measureText(kmh) + 12 * u; }
+        { p.setTypeface(semi); p.setTextSize(28 * u); unitW = tw(kmh) + 12 * u; }
         // Vigtigt: skriftstørrelsen sættes EFTER målingen af "km/t" (før 2.3.0 blev tallet tegnet i km/t-størrelse)
         p.setTypeface(bold); p.setTextSize(S);
-        float numW = Math.max(p.measureText(sp), p.measureText("188"));
-        if (numW + unitW > lw) { S *= lw / (numW + unitW); p.setTextSize(S); numW = Math.max(p.measureText(sp), p.measureText("188")); }
+        float numW = Math.max(tw(sp), tw("188"));
+        if (numW + unitW > lw) { S *= lw / (numW + unitW) * 0.97f; p.setTextSize(S); numW = Math.max(tw(sp), tw("188")); }
         float blockH = S * 0.72f + below;
         if (blockH > mh) blockH = mh;
         float base = mt + (mh - blockH) / 2 + S * 0.72f;
-        float gx2 = lL + (lw - numW - unitW) / 2;
+        // Blokken centreres, men højre kant må aldrig gå forbi lR
+        float gx2 = Math.min(lL + (lw - numW - unitW) / 2, lR - numW - unitW);
         p.setColor(TEXT); p.setTextAlign(Paint.Align.RIGHT);
         c.drawText(sp, gx2 + numW, base, p);
         p.setTypeface(semi); p.setTextSize(28 * u); p.setColor(ORANGE); p.setTextAlign(Paint.Align.LEFT);
@@ -242,12 +240,13 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     private void valueBox(Canvas c, RectF b, String label, String value, String unit, int stripe, int valColor, float u) {
         p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
         p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
-        float x = b.left + 16 * u, inner = b.width() - 32 * u;
+        float x = b.left + 16 * u, inner = b.width() - 36 * u;
         // Fra 2.3.1: tallet fylder feltet (ingen fast loftgrænse) og etiketten er større, så begge kan læses under kørsel
         float valS = (b.height() - 12 * u) * 0.66f;
         p.setTypeface(bold); p.setTextSize(valS);
-        float vw = p.measureText(value); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = p.measureText(" " + unit);
-        if (vw + uw > inner) { float k = inner / (vw + uw); valS *= k; vw *= k; uw *= k; }
+        // Fra 2.3.2: tal og enhed måles samlet (det tegnede blæk, ikke kun bredden), og der er luft til kanten
+        float vw = tw(value); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = tw(" " + unit);
+        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = p.measureText(value); }
         float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
         p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(label, labS, inner); labS = p.getTextSize();
         float total = labS + 6 * u + valS * 0.75f, top = b.top + (b.height() - total) / 2;
@@ -261,14 +260,17 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     private void drawRangeBox(Canvas c, RectF b, CarData.Dash d, int stripe, int valColor, float u) {
         p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
         p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
-        float x = b.left + 16 * u, r = b.right - 16 * u, inner = r - x;
-        // Label øverst, tallet under og E–F-bjælken nederst (samme opbygning som de andre felter)
-        float barH = 16 * u, gapV = 10 * u;
-        String v = d.range >= 0 ? L10n.fmt(d.lang, Math.round(L10n.dist(d.units, d.range) / 5.0) * 5, 0) : "–";
+        float x = b.left + 16 * u, r = b.right - 20 * u, inner = r - x;
+        // Label øverst, tallet under og E–F-bjælken nederst (samme opbygning som de andre felter).
+        // Fra 2.3.2: er rækkevidden ukendt, vises kun "–" uden enhed og uden bjælke, så det ikke ligner en tom tank.
+        boolean known = d.range >= 0;
+        float barH = known ? 16 * u : 0, gapV = known ? 10 * u : 0;
+        String v = known ? L10n.fmt(d.lang, Math.round(L10n.dist(d.units, d.range) / 5.0) * 5, 0) : "–";
+        String unit = known ? " " + L10n.distUnit(d.units) : "";
         float valS = (b.height() - barH - gapV - 12 * u) * 0.62f;
         p.setTypeface(bold); p.setTextSize(valS);
-        float vw = p.measureText(v); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = p.measureText(" " + L10n.distUnit(d.units));
-        if (vw + uw > inner) { float k = inner / (vw + uw); valS *= k; vw *= k; }
+        float vw = tw(v); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = unit.isEmpty() ? 0 : tw(unit);
+        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = p.measureText(v); }
         float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
         String rl = L10n.t(d.lang, "range");
         p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(rl, labS, inner); labS = p.getTextSize();
@@ -277,7 +279,8 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         c.drawText(rl, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
         float vy = top + labS + 6 * u + valS * 0.75f;
         p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, x, vy, p);
-        p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(" " + L10n.distUnit(d.units), x + vw, vy, p);
+        if (!known) return;
+        p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(unit, x + vw, vy, p);
         // E [10 segmenter] F
         float sy = vy + gapV;
         p.setTypeface(semi); p.setTextSize(18 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
@@ -305,6 +308,13 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         Drawable ic = ContextCompat.getDrawable(getCarContext(), res);
         if (ic == null) return;
         ic = ic.mutate(); ic.setTint(col); ic.setBounds((int) x, (int) y, (int) (x + size), (int) (y + size)); ic.draw(c);
+    }
+
+    /** Bredden af teksten i den aktuelle skrift: det største af bredden og det tegnede blæk. */
+    private float tw(String s) {
+        if (s.isEmpty()) return 0;
+        p.getTextBounds(s, 0, s.length(), tb);
+        return Math.max(p.measureText(s), tb.right);
     }
 
     private void fit(String s, float size, float maxW) {
