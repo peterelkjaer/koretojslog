@@ -1,7 +1,7 @@
 /* Motorphile (tidl. Motorist og Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.3.2';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -2119,7 +2119,7 @@ const Ride = {
       <div class="r-top">
         <span class="r-lamp" id="rLampSvc" title="Servicelampe">${ICON_SVC}</span><span class="r-lamp" id="rLampFuel" title="Brændstoflampe">${ICON_FUEL}</span>
         <button class="r-name" data-ride="veh" title="Skift køretøj"><span id="rName"></span><span class="r-caret">▾</span></button><span class="r-grow"></span>
-        <span class="r-clock" id="rClock"></span><button class="r-close" data-close>✕ Luk</button></div>
+        <button class="r-close" data-close aria-label="Luk" title="Luk">✕</button></div>
       <div class="r-main">
         <div class="r-left">
           <div class="r-sp"><b id="rSpeed">–</b><span>${spU()}</span></div>
@@ -2180,7 +2180,6 @@ const Ride = {
     set('rSpeed', spd >= 0 ? String(spd) : '–');
     const lit = spd > 0 ? Math.min(40, Math.round(spd / (MILES ? 120 : 200) * 40)) : 0;
     $$('#rScale i', el).forEach((s, i) => s.classList.toggle('on', i < lit));
-    const nw = new Date(); set('rClock', String(nw.getHours()).padStart(2, '0') + ':' + String(nw.getMinutes()).padStart(2, '0'));
     set('rName', d.name || '');
     set('rOdo', d.odo >= 0 ? fmtNum(Math.floor(toD(d.odo))) : '–');
     const trip = d.tripKm >= 0 ? d.tripKm : this.meters / 1000;
@@ -2188,6 +2187,8 @@ const Ride = {
     set('rRange', d.range >= 0 ? fmtNum(Math.round(toD(d.range) / 5) * 5) : '–');
     const lvl = ['ok', 'soon', 'bad'];
     const fb = $('#rFuelBox', el); fb.dataset.l = d.fuel >= 0 ? lvl[d.fuel] : '';
+    // Ukendt rækkevidde: ingen E–F-bjælke og ingen enhed, så det ikke ligner en tom tank (2.3.2)
+    fb.classList.toggle('r-nofuel', !(d.range >= 0));
     const full = d.fullRange > 0 ? d.fullRange : Math.max(d.range, 1);
     const flit = d.range >= 0 ? Math.max(d.range > 0 ? 1 : 0, Math.ceil(Math.min(1, d.range / full) * 10)) : 0;
     $$('#rSegs i', el).forEach((s, i) => s.classList.toggle('on', i < flit));
