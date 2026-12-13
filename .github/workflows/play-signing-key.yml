@@ -71,12 +71,9 @@ jobs:
         run: |
           OUT=encrypted_private_key_path.zip
           ARGS="--keystore=android-app/release.keystore --alias=koretojslog --output=$OUT --include-cert $KEYARG"
-          # PEPK spørger efter adgangskoden to gange (nøglelager og nøgle; de er ens).
-          printf '%s\n%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" | java -jar pepk.jar $ARGS || true
-          if [ ! -s "$OUT" ]; then
-            echo "Prøver igen med en terminal (PEPK ville have en konsol)."
-            printf '%s\n%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" | script -qec "java -jar pepk.jar $ARGS" /dev/null || true
-          fi
+          # PEPK spørger efter adgangskoden to gange (nøglelager og nøgle; de er ens) og kræver en terminal,
+          # derfor "script". Adgangskoden vises ikke i loggen.
+          printf '%s\n%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" | script -qec "java -jar pepk.jar $ARGS" /dev/null || true
           if [ ! -s "$OUT" ]; then
             echo "::error::PEPK lavede ingen fil. Se loggen ovenfor."
             exit 1
