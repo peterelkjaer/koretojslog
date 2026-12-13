@@ -1,4 +1,5 @@
-# Bygger Android-appen (APK) ud fra web-appen i roden af repository'et.
+# Bygger Android-appen ud fra web-appen i roden af repository'et:
+# en APK til direkte installation og en .aab til upload i Google Play.
 # Kører automatisk, når koden ændres, og kan også startes manuelt under fanen "Actions".
 name: Byg Android-app
 
@@ -55,7 +56,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run sync
 
-      - name: Byg APK
+      - name: Byg APK og .aab
         working-directory: android-app/android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -63,14 +64,18 @@ jobs:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
           mkdir -p ../../dist
           cp app/build/outputs/apk/release/app-release*.apk "../../dist/Motorphile-${{ steps.ver.outputs.name }}.apk"
+          # .aab er til Google Play (Play Console → Test og udgivelse → Intern test)
+          cp app/build/outputs/bundle/release/app-release.aab "../../dist/Motorphile-${{ steps.ver.outputs.name }}-build${{ github.run_number }}.aab"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Koretojslog-${{ steps.ver.outputs.name }}-build${{ github.run_number }}
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/*.aab
 
       - name: Udgiv som release
         if: github.ref == 'refs/heads/main' && env.HAS_KEY == 'true'
@@ -83,5 +88,8 @@ jobs:
           body: |
             Android-app bygget automatisk.
             Download **Motorphile-${{ steps.ver.outputs.name }}.apk** nedenfor på tablet eller telefon og installér den oven på den gamle version.
-          files: dist/*.apk
+            Filen **.aab** er til upload i Google Play Console (Intern test). Den kan ikke installeres direkte.
+          files: |
+            dist/*.apk
+            dist/*.aab
           make_latest: true
