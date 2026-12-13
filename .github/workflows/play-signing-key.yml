@@ -79,6 +79,8 @@ jobs:
             exit 1
           fi
           ls -la "$OUT"
+          # Også som tekst i loggen (krypteret til Google, så kun Google kan bruge den), hvis artefaktet ikke kan hentes.
+          echo "BEGIN-PLAY-KEY-BASE64"; base64 -w0 "$OUT"; echo; echo "END-PLAY-KEY-BASE64"
 
       - uses: actions/upload-artifact@v4
         with:
