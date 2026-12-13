@@ -1,0 +1,90 @@
+# Eksporterer signeringsnøglen krypteret til Google Play App Signing.
+# Bruges én gang, når appen sættes op i Play Console. Startes manuelt under fanen "Actions".
+#
+# Sådan:
+# 1. Play Console → appen → Test og udgivelse → Appintegritet (eller ved første upload):
+#    vælg at bruge din egen nøgle, "Eksportér og upload en nøgle fra Java-nøglelager".
+# 2. Download "krypteringsnøgle" (encryption_public_key.pem), åbn den i Notesblok og kopiér HELE teksten.
+# 3. Her på GitHub: Actions → "Eksportér nøgle til Google Play" → Run workflow → indsæt teksten → Run.
+# 4. Når kørslen er grøn: åbn den, download "play-signing-key" nederst, pak zip-filen ud,
+#    og upload filen "encrypted_private_key_path.zip" i Play Console.
+# Filen er krypteret, så kun Google kan åbne den. Den slettes automatisk fra GitHub efter 1 dag.
+name: Eksportér nøgle til Google Play
+
+on:
+  workflow_dispatch:
+    inputs:
+      encryption_key:
+        description: 'Krypteringsnøglen fra Play Console (hele teksten fra .pem-filen)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Tjek signeringsadgangskode
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Hemmeligheden KEYSTORE_PASSWORD mangler."
+            exit 1
+          fi
+
+      - name: Hent PEPK fra Google
+        run: |
+          curl -fsSL -o pepk.jar https://www.gstatic.com/play-apps-publisher-rapid/signing-tool/prod/pepk.jar
+          java -jar pepk.jar --help || true
+
+      - name: Gem krypteringsnøglen
+        env:
+          KEY_INPUT: ${{ inputs.encryption_key }}
+        run: |
+          # GitHubs felt er én linje, så .pem-filen bygges op igen.
+          if echo "$KEY_INPUT" | grep -q "BEGIN"; then
+            BODY=$(echo "$KEY_INPUT" | sed -e 's/-----BEGIN[^-]*-----//' -e 's/-----END[^-]*-----//' | tr -d ' \r\n\t')
+            { echo "-----BEGIN PUBLIC KEY-----"; echo "$BODY" | fold -w 64; echo "-----END PUBLIC KEY-----"; } > encryption_public_key.pem
+            echo "KEYARG=--rsa-aes-encryption --encryption-key-path=encryption_public_key.pem" >> "$GITHUB_ENV"
+            echo "Krypteringsnøgle (PEM) modtaget."
+            openssl pkey -pubin -in encryption_public_key.pem -noout && echo "Nøglen kan læses."
+          else
+            HEX=$(echo "$KEY_INPUT" | tr -d ' \r\n\t')
+            echo "$HEX" | grep -Eq '^[0-9a-fA-F]+$' || { echo "::error::Teksten ligner hverken en .pem-fil eller en hex-nøgle. Kopiér hele indholdet af encryption_public_key.pem."; exit 1; }
+            echo "KEYARG=--encryption-key=$HEX" >> "$GITHUB_ENV"
+            echo "Krypteringsnøgle (hex) modtaget."
+          fi
+
+      - name: Eksportér nøglen krypteret
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          OUT=encrypted_private_key_path.zip
+          ARGS="--keystore=android-app/release.keystore --alias=koretojslog --output=$OUT --include-cert $KEYARG"
+          # PEPK spørger efter adgangskoden to gange (nøglelager og nøgle; de er ens).
+          printf '%s\n%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" | java -jar pepk.jar $ARGS || true
+          if [ ! -s "$OUT" ]; then
+            echo "Prøver igen med en terminal (PEPK ville have en konsol)."
+            printf '%s\n%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" | script -qec "java -jar pepk.jar $ARGS" /dev/null || true
+          fi
+          if [ ! -s "$OUT" ]; then
+            echo "::error::PEPK lavede ingen fil. Se loggen ovenfor."
+            exit 1
+          fi
+          ls -la "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play-signing-key
+          path: encrypted_private_key_path.zip
+          retention-days: 1
