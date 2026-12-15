@@ -52,9 +52,6 @@ jobs:
             echo "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 -d > "$F"
             keytool -list -keystore "$F" -alias koretojslog -storepass:env KEYSTORE_PASSWORD > /dev/null || { echo "::error::KEYSTORE_BASE64 kan ikke åbnes med KEYSTORE_PASSWORD. Er hele teksten kopieret?"; exit 1; }
             echo "::notice::Signeringsnøglen kommer fra GitHub-hemmeligheden KEYSTORE_BASE64."
-          elif [ -f android-app/release.keystore ]; then
-            cp android-app/release.keystore "$F"
-            echo "::warning::KEYSTORE_BASE64 mangler. Nøglen fra repoet bruges indtil videre."
           else
             echo "::error::Hemmeligheden KEYSTORE_BASE64 mangler."; exit 1
           fi

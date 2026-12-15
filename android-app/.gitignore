@@ -7,3 +7,9 @@ android/local.properties
 android/app/src/main/assets/public/
 android/app/src/main/assets/capacitor.config.json
 android/app/src/main/assets/capacitor.plugins.json
+
+# Signeringsnøgler må aldrig i repoet (ligger i GitHub-hemmeligheden KEYSTORE_BASE64)
+*.keystore
+*.jks
+*.p12
+KEYSTORE_BASE64*
