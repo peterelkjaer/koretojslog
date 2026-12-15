@@ -103,6 +103,15 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
     @Override public void onVisibleAreaChanged(@NonNull Rect r) { visible = new Rect(r); draw(); }
     @Override public void onStableAreaChanged(@NonNull Rect r) { }
 
+    private int widest = 0;   // pr. forbindelse, så en anden skærm ikke forstyrrer
+    private String lastArea = "";
+    /** Skriver fladens mål i loggen, når de ændrer sig, så et forkert layout kan fejlsøges. */
+    private void logArea(Rect v, int top) {
+        String s = width + "×" + height + " synlig " + v.left + "," + v.top + "–" + v.right + "," + v.bottom + " top " + top;
+        if (s.equals(lastArea)) return;
+        lastArea = s; TripStore.logEvent(getCarContext(), "Android Auto-flade: " + s);
+    }
+
     private void draw() {
         Surface s = surface;
         if (s == null || !s.isValid()) return;
@@ -143,8 +152,12 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         c.drawColor(BG);
         Rect v = visible != null && !visible.isEmpty() ? visible : new Rect(0, 0, width, height);
         // Den synlige flade starter under Android Autos knap ("Motorphile") øverst til højre, selvom knappen kun
-        // dækker hjørnet og skjules efter lidt tid. Fra 2.3.1 bruges hele højden; uret står derfor til venstre.
-        Rect a = new Rect(v.left, 0, v.right, v.bottom);
+        // dækker hjørnet og skjules efter lidt tid. Fra 2.3.1 bruges hele højden i fuld skærm.
+        // Fra 2.5.0: i splitskærm er fladens top gemt bag kortets kant, så der rykkes ned (se DashLayout)
+        widest = Math.max(widest, v.width());
+        int top = DashLayout.top(width, height, v.left, v.top, v.right, v.bottom, widest);
+        logArea(v, top);
+        Rect a = new Rect(v.left, top, v.right, v.bottom);
         int aw = a.width(), ah = a.height();
         if (aw <= 0 || ah <= 0) return;
         CarData.Dash d = CarData.compute(getCarContext());
@@ -209,15 +222,17 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         { p.setTypeface(semi); p.setTextSize(28 * u); unitW = tw(kmh) + 12 * u; }
         // Vigtigt: skriftstørrelsen sættes EFTER målingen af "km/t" (før 2.3.0 blev tallet tegnet i km/t-størrelse)
         p.setTypeface(bold); p.setTextSize(S);
-        float numW = Math.max(tw(sp), tw("188"));
-        if (numW + unitW > lw) { S *= lw / (numW + unitW) * 0.97f; p.setTextSize(S); numW = Math.max(tw(sp), tw("188")); }
+        // Fra 2.5.0: der er altid plads til tre cifre i fast bredde, så tallet hverken flytter sig eller skifter størrelse,
+        // heller ikke over 200 km/t. Enheden har fast størrelse, så kun tallets del af bredden skaleres.
+        float numW = numWidth("000");
+        if (numW + unitW > lw) { S *= (lw - unitW) / numW; p.setTextSize(S); numW = numWidth("000"); }
         float blockH = S * 0.72f + below;
         if (blockH > mh) blockH = mh;
         float base = mt + (mh - blockH) / 2 + S * 0.72f;
         // Blokken centreres, men højre kant må aldrig gå forbi lR
         float gx2 = Math.min(lL + (lw - numW - unitW) / 2, lR - numW - unitW);
-        p.setColor(TEXT); p.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(sp, gx2 + numW, base, p);
+        p.setColor(TEXT);
+        drawNum(c, sp, gx2 + numW - numWidth(sp), base);
         p.setTypeface(semi); p.setTextSize(28 * u); p.setColor(ORANGE); p.setTextAlign(Paint.Align.LEFT);
         c.drawText(kmh, gx2 + numW + 12 * u, base - 6 * u, p);
         // Fartskala 0–200 i 40 segmenter
@@ -245,15 +260,15 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         float valS = (b.height() - 12 * u) * 0.66f;
         p.setTypeface(bold); p.setTextSize(valS);
         // Fra 2.3.2: tal og enhed måles samlet (det tegnede blæk, ikke kun bredden), og der er luft til kanten
-        float vw = tw(value); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = tw(" " + unit);
-        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = p.measureText(value); }
+        float vw = numWidth(value); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = tw(" " + unit);
+        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = numWidth(value); }
         float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
         p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(label, labS, inner); labS = p.getTextSize();
         float total = labS + 6 * u + valS * 0.75f, top = b.top + (b.height() - total) / 2;
         p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
         c.drawText(label, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
         float vy = top + labS + 6 * u + valS * 0.75f;
-        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(value, x, vy, p);
+        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); drawNum(c, value, x, vy);
         p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(" " + unit, x + vw, vy, p);
     }
 
@@ -269,8 +284,8 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         String unit = known ? " " + L10n.distUnit(d.units) : "";
         float valS = (b.height() - barH - gapV - 12 * u) * 0.62f;
         p.setTypeface(bold); p.setTextSize(valS);
-        float vw = tw(v); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = unit.isEmpty() ? 0 : tw(unit);
-        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = p.measureText(v); }
+        float vw = numWidth(v); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = unit.isEmpty() ? 0 : tw(unit);
+        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = numWidth(v); }
         float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
         String rl = L10n.t(d.lang, "range");
         p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(rl, labS, inner); labS = p.getTextSize();
@@ -278,7 +293,7 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
         c.drawText(rl, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
         float vy = top + labS + 6 * u + valS * 0.75f;
-        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); c.drawText(v, x, vy, p);
+        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); drawNum(c, v, x, vy);
         if (!known) return;
         p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(unit, x + vw, vy, p);
         // E [10 segmenter] F
@@ -315,6 +330,27 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         if (s.isEmpty()) return 0;
         p.getTextBounds(s, 0, s.length(), tb);
         return Math.max(p.measureText(s), tb.right);
+    }
+
+    // Chakra Petch har ikke cifre i fast bredde, så hvert ciffer tegnes midt i sin egen lige brede plads (fra 2.5.0).
+    // 0 er det bredeste ciffer; pladsen er en anelse smallere end 0 med luft, så tallene ikke står for spredt.
+    private float digitW() { return p.measureText("0") * 0.95f; }
+    private static boolean digit(char ch) { return ch >= '0' && ch <= '9'; }
+
+    /** Bredden af et tal med cifre i fast bredde. Punktum, komma og streg har deres egen bredde. */
+    private float numWidth(String s) {
+        float w = 0;
+        for (int i = 0; i < s.length(); i++) w += digit(s.charAt(i)) ? digitW() : p.measureText(s.substring(i, i + 1));
+        return w;
+    }
+
+    private void drawNum(Canvas c, String s, float x, float y) {
+        p.setTextAlign(Paint.Align.LEFT);
+        for (int i = 0; i < s.length(); i++) {
+            String ch = s.substring(i, i + 1);
+            float m = p.measureText(ch), w = digit(s.charAt(i)) ? digitW() : m;
+            c.drawText(ch, x + (w - m) / 2, y, p); x += w;
+        }
     }
 
     private void fit(String s, float size, float maxW) {

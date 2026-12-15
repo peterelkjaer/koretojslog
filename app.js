@@ -2246,16 +2246,18 @@ const Ride = {
     if (!this.el) return;
     this.sounds(d);
     const set = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.textContent = t; };
+    // Tal med fast bredde (2.5.0): skriften har det ikke selv, så hvert ciffer får sin egen lige brede plads
+    const setNum = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.innerHTML = [...t].map(c => c >= '0' && c <= '9' ? `<span class="dg">${c}</span>` : esc(c)).join(''); };
     const fresh = Date.now() - this.fix < 5000 && this.speed >= 0;
     const spd = fresh ? Math.round(this.speed < 3 ? 0 : toD(this.speed)) : -1;
-    set('rSpeed', spd >= 0 ? String(spd) : '–');
+    setNum('rSpeed', spd >= 0 ? String(spd) : '–');
     const lit = spd > 0 ? Math.min(40, Math.round(spd / (MILES ? 120 : 200) * 40)) : 0;
     $$('#rScale i', el).forEach((s, i) => s.classList.toggle('on', i < lit));
     set('rName', d.name || '');
-    set('rOdo', d.odo >= 0 ? fmtNum(Math.floor(toD(d.odo))) : '–');
+    setNum('rOdo', d.odo >= 0 ? fmtNum(Math.floor(toD(d.odo))) : '–');
     const trip = d.tripKm >= 0 ? d.tripKm : this.meters / 1000;
-    set('rTrip', fmtDec(toD(trip), 1));
-    set('rRange', d.range >= 0 ? fmtNum(Math.round(toD(d.range) / 5) * 5) : '–');
+    setNum('rTrip', fmtDec(toD(trip), 1));
+    setNum('rRange', d.range >= 0 ? fmtNum(Math.round(toD(d.range) / 5) * 5) : '–');
     const lvl = ['ok', 'soon', 'bad'];
     const fb = $('#rFuelBox', el); fb.dataset.l = d.fuel >= 0 ? lvl[d.fuel] : '';
     // Ukendt rækkevidde: ingen E–F-bjælke og ingen enhed, så det ikke ligner en tom tank (2.3.2)
