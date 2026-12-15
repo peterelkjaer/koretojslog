@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#242529">
+<title>Hent Motorphile</title>
+<meta name="description" content="Service, udgifter og kilometer for dine køretøjer. Gratis.">
+<meta property="og:title" content="Motorphile">
+<meta property="og:description" content="Service history for your motorcycle or car. Free.">
+<meta property="og:image" content="https://peterelkjaer.github.io/motorphile/ikon.png">
+<link rel="icon" href="ikon.png">
+<style>
+  :root { --bg:#f6f5f3; --fg:#242529; --muted:#5d6068; --line:#dcd9d4; --card:#fff; --acc:#ff7a1a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17181b; --fg:#f1f1ef; --muted:#b0b3ba; --line:#3a3c42; --card:#242529; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { background:#242529; color:#fff; border-bottom:4px solid var(--acc); }
+  .w { max-width:620px; margin:0 auto; padding:0 20px; }
+  header .w { padding-top:14px; padding-bottom:26px; }
+  .lang { display:flex; justify-content:flex-end; gap:4px; flex-wrap:wrap; }
+  .lang button { font:inherit; font-size:15px; min-height:44px; padding:0 10px; background:none; border:0; color:#c9ccd2; cursor:pointer; }
+  .lang button[aria-pressed=true] { color:#fff; font-weight:700; text-decoration:underline; text-decoration-color:var(--acc); text-decoration-thickness:3px; text-underline-offset:6px; }
+  .brand { display:flex; align-items:center; gap:16px; margin-top:12px; }
+  .brand img { width:76px; height:76px; border-radius:18px; border:1px solid #44464d; }
+  h1 { font-size:32px; line-height:1.15; margin:0; }
+  .brand p { margin:4px 0 0; color:#d5d7dc; }
+  main.w { padding-top:26px; padding-bottom:48px; }
+  .go { display:block; text-align:center; background:var(--acc); color:#1b1b1d; font-weight:700; font-size:20px; padding:16px; border-radius:12px; text-decoration:none; }
+  .go:focus-visible, button:focus-visible { outline:3px solid #4c9dff; outline-offset:3px; }
+  .note { color:var(--muted); font-size:16px; margin:10px 0 0; }
+  h2 { font-size:23px; margin:34px 0 8px; }
+  ol { margin:0; padding-left:1.5em; } li { margin:0 0 12px; padding-left:4px; } li::marker { font-weight:700; }
+  .tip { border:1px solid var(--line); background:var(--card); border-radius:12px; padding:14px 16px; margin-top:22px; }
+  .tip p { margin:0; } .tip p+p { margin-top:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header><div class="w">
+  <div class="lang" id="lang"></div>
+  <div class="brand"><img src="ikon.png" alt=""><div><h1>Motorphile</h1><p data-t="sub"></p></div></div>
+</div></header>
+<main class="w">
+  <a class="go" id="go" href="https://peterelkjaer.github.io/koretojslog/"></a>
+  <p class="note" id="note"></p>
+  <h2 data-t="h"></h2>
+  <ol id="steps"></ol>
+  <div class="tip"><p data-t="pdf"></p><p data-t="keep" id="keep"></p></div>
+</main>
+<script>
+/* Indsæt linket til Google Play her, når appen er offentlig, fx 'https://play.google.com/store/apps/details?id=…' */
+const PLAY_URL = '';
+const WEB_URL = 'https://peterelkjaer.github.io/koretojslog/';
+const TX = {
+  da: { name:'Dansk', title:'Hent Motorphile', sub:'Service, udgifter og kilometer for din motorcykel eller bil. Gratis.',
+    web:'Åbn Motorphile', play:'Hent i Google Play', noteWeb:'Motorphile åbner i browseren, så du ikke skal installere noget. Android-appen er på vej til Google Play.',
+    h:'Har du fået en servicehistorik?', save:'Gem <b>.motorphile</b>-filen, som sælgeren sendte, på din telefon.',
+    ios:'Åbn Motorphile i Safari, tryk på Del, og vælg <b>Føj til hjemmeskærm</b>. Åbn derefter Motorphile fra det nye ikon.',
+    open:'Åbn Motorphile med knappen øverst på siden.', inst:'Hent og åbn Motorphile.',
+    veh:'Vælg <b>Køretøjer</b> og derefter <b>Importér fra fil</b>.', pick:'Vælg filen, og tryk på <b>Importér</b>. Nu har du hele historikken.',
+    pdf:'Vil du bare læse historikken? Så er PDF-filen fra sælgeren nok.', keep:'I browseren ligger dine data kun på din egen enhed. Behold .motorphile-filen, så du kan importere den igen, hvis du skifter telefon eller henter Android-appen.' },
+  en: { name:'English', title:'Get Motorphile', sub:'Service, costs and mileage for your motorcycle or car. Free.',
+    web:'Open Motorphile', play:'Get it on Google Play', noteWeb:'Motorphile opens in your browser, so there is nothing to install. The Android app is on its way to Google Play.',
+    h:'Did you receive a service history?', save:'Save the <b>.motorphile</b> file from the seller on your phone.',
+    ios:'Open Motorphile in Safari, tap Share and choose <b>Add to Home Screen</b>. Then open Motorphile from the new icon.',
+    open:'Open Motorphile with the button at the top of this page.', inst:'Install and open Motorphile.',
+    veh:'Choose <b>Vehicles</b> and then <b>Import from file</b>.', pick:'Select the file and tap <b>Import</b>. You now have the full history.',
+    pdf:'Only want to read the history? Then the PDF file from the seller is all you need.', keep:'In the browser, your data is stored only on your own device. Keep the .motorphile file so you can import it again if you change phones or get the Android app.' },
+  de: { name:'Deutsch', title:'Motorphile holen', sub:'Service, Kosten und Kilometer für dein Motorrad oder Auto. Kostenlos.',
+    web:'Motorphile öffnen', play:'Bei Google Play herunterladen', noteWeb:'Motorphile öffnet sich im Browser, du musst nichts installieren. Die Android-App kommt bald zu Google Play.',
+    h:'Hast du eine Servicehistorie bekommen?', save:'Speichere die <b>.motorphile</b>-Datei vom Verkäufer auf deinem Handy.',
+    ios:'Öffne Motorphile in Safari, tippe auf Teilen und wähle <b>Zum Home-Bildschirm</b>. Öffne Motorphile danach über das neue Symbol.',
+    open:'Öffne Motorphile mit der Schaltfläche oben auf dieser Seite.', inst:'Installiere und öffne Motorphile.',
+    veh:'Wähle <b>Fahrzeuge</b> und dann <b>Aus Datei importieren</b>.', pick:'Wähle die Datei und tippe auf <b>Importieren</b>. Jetzt hast du die ganze Historie.',
+    pdf:'Du willst die Historie nur lesen? Dann reicht die PDF-Datei vom Verkäufer.', keep:'Im Browser liegen deine Daten nur auf deinem eigenen Gerät. Behalte die .motorphile-Datei, damit du sie erneut importieren kannst, wenn du das Handy wechselst oder die Android-App installierst.' },
+  es: { name:'Español', title:'Consigue Motorphile', sub:'Servicio, gastos y kilómetros de tu moto o coche. Gratis.',
+    web:'Abrir Motorphile', play:'Descargar en Google Play', noteWeb:'Motorphile se abre en el navegador, no tienes que instalar nada. La app para Android llegará pronto a Google Play.',
+    h:'¿Has recibido un historial de servicio?', save:'Guarda en tu teléfono el archivo <b>.motorphile</b> que te envió el vendedor.',
+    ios:'Abre Motorphile en Safari, toca Compartir y elige <b>Añadir a pantalla de inicio</b>. Después abre Motorphile desde el nuevo icono.',
+    open:'Abre Motorphile con el botón de la parte superior de esta página.', inst:'Instala y abre Motorphile.',
+    veh:'Elige <b>Vehículos</b> y luego <b>Importar desde archivo</b>.', pick:'Selecciona el archivo y toca <b>Importar</b>. Ya tienes todo el historial.',
+    pdf:'¿Solo quieres leer el historial? Entonces te basta con el PDF del vendedor.', keep:'En el navegador, tus datos se guardan solo en tu dispositivo. Conserva el archivo .motorphile para poder importarlo otra vez si cambias de teléfono o instalas la app para Android.' },
+};
+const ua = navigator.userAgent, iOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const usePlay = !!PLAY_URL && !iOS;
+let L = (navigator.languages || [navigator.language || 'en']).map(x => x.slice(0, 2).toLowerCase()).find(x => TX[x]) || 'en';
+function show() {
+  const t = TX[L]; document.documentElement.lang = L; document.title = t.title;
+  document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t[e.dataset.t]; });
+  const go = document.getElementById('go'); go.href = usePlay ? PLAY_URL : WEB_URL; go.textContent = usePlay ? t.play : t.web;
+  const note = document.getElementById('note'); note.hidden = usePlay || (!!PLAY_URL && iOS); note.textContent = t.noteWeb;
+  document.getElementById('keep').hidden = usePlay;
+  document.getElementById('steps').innerHTML = [t.save, usePlay ? t.inst : iOS ? t.ios : t.open, t.veh, t.pick].map(s => '<li>' + s + '</li>').join('');
+  document.getElementById('lang').innerHTML = Object.keys(TX).map(k => `<button type="button" lang="${k}" data-l="${k}" aria-pressed="${k === L}">${TX[k].name}</button>`).join('');
+}
+document.getElementById('lang').onclick = e => { const b = e.target.closest('[data-l]'); if (b) { L = b.dataset.l; show(); document.querySelector(`[data-l="${L}"]`).focus(); } };
+show();
+</script>
+</body>
+</html>
