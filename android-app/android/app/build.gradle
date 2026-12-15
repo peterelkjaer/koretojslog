@@ -22,8 +22,8 @@ android {
     }
     signingConfigs {
         release {
-            // Signeringsnøglen ligger krypteret i repository'et; adgangskoden kommer fra GitHub-hemmeligheden KEYSTORE_PASSWORD
-            storeFile file('../../release.keystore')
+            // Nøglen og adgangskoden kommer fra GitHub-hemmelighederne KEYSTORE_BASE64 og KEYSTORE_PASSWORD (se .github/workflows/android.yml)
+            storeFile file(System.getenv("KEYSTORE_FILE") ?: '../../release.keystore')
             storePassword System.getenv("KEYSTORE_PASSWORD")
             keyAlias 'koretojslog'
             keyPassword System.getenv("KEYSTORE_PASSWORD")

@@ -1,7 +1,7 @@
 /* Motorphile (tidl. Motorist og Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.3.3';
+const APP_VERSION = '2.4.0';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -174,7 +174,7 @@ async function download(blob, name) {
   downloadWeb(blob, name);
 }
 /* Flere filer i én deling (fx .motorphile-filen og servicebogen som PDF) */
-async function downloadMany(items) {
+async function downloadMany(items, text = '') {
   if (IS_NATIVE) {
     try {
       const files = [];
@@ -182,13 +182,13 @@ async function downloadMany(items) {
         const safe = name.replace(/[\\/:*?"<>|]/g, '_');
         files.push((await NFs.writeFile({ path: safe, data: await blobToBase64(blob), directory: 'CACHE' })).uri);
       }
-      await NShare.share({ title: items[0].name, files, dialogTitle: 'Gem eller del' });
+      await NShare.share({ title: items[0].name, ...(text ? { text } : {}), files, dialogTitle: 'Gem eller del' });
     } catch (e) { if (!/cancel/i.test(e.message || '')) toast('Kunne ikke dele filen: ' + e.message, 4000); }
     return;
   }
   const fl = items.map(({ blob, name }) => new File([blob], name, { type: blob.type || 'application/octet-stream' }));
   if (navigator.canShare && navigator.canShare({ files: fl })) {
-    try { await navigator.share({ files: fl, title: items[0].name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: fl, title: items[0].name, ...(text ? { text } : {}) }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   items.forEach(({ blob, name }) => downloadWeb(blob, name));
 }
@@ -2206,6 +2206,15 @@ function distM(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = (d - b) *
    til købere uden appen. Den deles via Androids del-menu (Quick Share, mail, Messenger …) og importeres under Køretøjer.
    Kategorier gemmes som sprogneutrale nøgler (service, repair …), så filen virker på tværs af sprog. */
 const XFER_FORMAT = 1;
+/* Siden "Hent Motorphile" (repoet peterelkjaer/motorphile). Adressen står i servicebøger, der allerede er sendt, så den må
+   ikke ændres; skift i stedet knapperne på siden. GET_QR er QR-koden til netop den adresse (én hex-værdi pr. række). */
+const GET_URL = 'https://peterelkjaer.github.io/motorphile/';
+const GET_QR = { n: 29, rows: '1fcf2e7f,10473941,174f3b5d,1746765d,1743705d,1050f741,1fd5557f,b00,12def2a0,31d1049,64c73e,722b1e6,14f388cb,f808f80,1b6d49ff,eb99f0a,1fc2ba2,d3ad0e9,13d40cb3,3a668c3,1556b5f4,1f1317,1fc81952,1053911f,174479f0,1759117e,17404d1d,1042dfe2,1fd9a9d2'.split(',') };
+const XFER_MSG = 'Her er servicehistorikken for {navn}. PDF-filen kan du læse med det samme.\n\nVil du fortsætte historikken, så hent Motorphile gratis her: {link}\n\nÅbn appen, vælg Køretøjer og derefter Importér fra fil, og vælg .motorphile-filen.';
+const transferMessage = v => T(XFER_MSG).replace('{navn}', () => v.name).replace('{link}', GET_URL);
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); return true; } catch (e) { return false; }
+}
 const XFER_OPTS = [
   ['entries', 'Service, reparationer og andre udgifter', true],
   ['receipts', 'Kvitteringer og bilag til posterne', true],
@@ -2239,9 +2248,20 @@ function transferForm(vid) {
     <div class="lbl" style="margin:10px 0 4px">Det kommer med</div>
     ${XFER_OPTS.filter(([k]) => k === 'costs' || count[k]).map(([k, l, on]) => `<label class="check"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}> <span>${l}${count[k] ? ` <span class="muted small">(${count[k]})</span>` : ''}</span></label>`).join('')}
     <p class="muted small">Ture er fra som standard, fordi GPS-sporene viser, hvor du bor og arbejder. Købs- og salgspris kommer aldrig med.</p>
+    <label class="check"><input type="checkbox" name="withMsg" checked> <span>Send en besked med om at hente appen</span></label>
+    <div id="xferMsgBox"><textarea name="msg" rows="12" aria-label="Besked til køberen">${esc(transferMessage(v))}</textarea>
+      <div class="row" style="margin-top:6px"><button type="button" class="btn" id="xferCopy">📋 Kopiér besked</button></div>
+      <p class="muted small">Nogle apps sender kun filerne og ikke beskeden. Så kan du kopiere den her og sætte den ind bagefter.</p></div>
     <div class="modal-actions"><button type="button" class="btn" data-close>Annuller</button><button class="btn primary">📤 Del</button></div></form>`);
+  const msgOn = $('[name=withMsg]', m), msgEl = $('[name=msg]', m);
+  msgOn.onchange = () => { $('#xferMsgBox', m).hidden = !msgOn.checked; };
+  $('#xferCopy', m).onclick = async () => {
+    if (await copyText(msgEl.value)) toast('Beskeden er kopieret');
+    else { msgEl.focus(); msgEl.select(); toast('Kunne ikke kopiere. Hold fingeren på teksten, og vælg Kopiér.', 4000); }
+  };
   $('form', m).onsubmit = async ev => {
     ev.preventDefault(); const fd = new FormData(ev.target);
+    const text = msgOn.checked ? msgEl.value.trim() : '';
     const opt = Object.fromEntries(XFER_OPTS.map(([k]) => [k, fd.get(k) === 'on']));
     const btn = $('.btn.primary', m); btn.disabled = true; btn.textContent = T('Pakker …');
     try {
@@ -2249,7 +2269,7 @@ function transferForm(vid) {
       await closeLayer();
       if (missing) toast(`${missing} bilag kunne ikke hentes og er ikke med`, 4000);
       // Fra 2.3.1 deles servicebogen også som en separat PDF, så en køber uden Motorphile kan åbne den direkte
-      await downloadMany(pdf ? [{ blob, name }, { blob: pdf, name: pdfName }] : [{ blob, name }]);
+      await downloadMany(pdf ? [{ blob, name }, { blob: pdf, name: pdfName }] : [{ blob, name }], text);
     } catch (e) { console.error(e); btn.disabled = false; btn.textContent = '📤 ' + T('Del'); toast('Kunne ikke lave filen: ' + e.message, 5000); }
   };
 }
@@ -2309,7 +2329,25 @@ async function serviceBookPdf(v, d, opt) {
   const info = [[v.make, v.model, v.year].filter(Boolean).join(' '), v.plate ? T('Nummerplade') + ': ' + v.plate : '', v.vin ? 'VIN: ' + v.vin : '',
     currentKm(v.id) != null ? T('Km-stand') + ': ' + fmtKm(currentKm(v.id)) + ' (' + fmtDate(lastKmDate(v.id)) + ')' : ''].filter(Boolean);
   for (const s of info) line(s, 11);
-  y += 2; line(T('Udskrevet') + ' ' + fmtDate(today()), 9, 'normal', 110); y += 4;
+  y += 2; line(T('Udskrevet') + ' ' + fmtDate(today()), 9, 'normal', 110); y += 3;
+  // Hent appen: boks med QR-kode øverst på side 1, så køberen ser den med det samme
+  {
+    const qs = 30, tx = M + qs + 9, tw = W - M - tx - 4, stepH = 4.3;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+    const steps = ['Scan koden, eller gå til {link}, og hent appen gratis.', 'Gem .motorphile-filen, som du fik sammen med denne PDF.', 'Åbn appen, vælg Køretøjer og derefter Importér fra fil, og vælg filen.']
+      .map((s, i) => doc.splitTextToSize(clean(`${i + 1}. ${T(s).replace('{link}', GET_URL.replace(/^https:\/\/|\/$/g, ''))}`), tw));
+    const h = Math.max(qs + 6, 13 + steps.reduce((a, s) => a + s.length * stepH + 1.2, 0));
+    doc.setFillColor(255, 246, 239); doc.setDrawColor(255, 122, 26); doc.setLineWidth(0.5); doc.roundedRect(M, y, W - 2 * M, h, 2, 2, 'FD');
+    const qy = y + (h - qs) / 2, c = qs / (GET_QR.n + 8);   // 4 felters hvid kant hele vejen rundt
+    doc.setFillColor(255, 255, 255); doc.rect(M + 4, qy, qs, qs, 'F'); doc.setFillColor(0, 0, 0);
+    GET_QR.rows.forEach((r, i) => { const b = parseInt(r, 16).toString(2).padStart(GET_QR.n, '0');
+      for (const run of b.matchAll(/1+/g)) doc.rect(M + 4 + (run.index + 4) * c, qy + (i + 4) * c, run[0].length * c, c * 1.02, 'F'); });
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(30); doc.text(clean(T('Fortsæt historikken i Motorphile')), tx, y + 7.5);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(50); let sy = y + 14;
+    for (const s of steps) { doc.text(s, tx, sy, { lineHeightFactor: stepH / (9.5 * 0.3528) }); sy += s.length * stepH + 1.2; }
+    doc.link(M, y, W - 2 * M, h, { url: GET_URL });
+    y += h + 9; doc.setLineWidth(0.2);
+  }
   // Historik
   const es = d.entries.filter(e => e.type !== 'fuel').sort((a, b) => a.date.localeCompare(b.date) || (a.km || 0) - (b.km || 0));
   const cols = [[T('Dato'), 24], [dU() === 'km' ? 'Km' : 'Mi', 20], [T('Beskrivelse'), opt.costs ? 76 : 98], [T('Værksted / sted'), 38], ...(opt.costs ? [[T('Beløb'), 20]] : [])];
@@ -2353,10 +2391,6 @@ async function serviceBookPdf(v, d, opt) {
       need(8); line(`${T(TIRE_POS[t.position] || '')}: ${[t.brand, t.model, t.size].filter(Boolean).join(' ')}${t.dot ? ' · DOT ' + t.dot : ''} · ${T('monteret')} ${fmtDate(t.mountDate)}${t.mountKm != null ? ' ' + T('ved') + ' ' + fmtKm(t.mountKm) : ''}${t.removeDate ? ' – ' + T('afmonteret') + ' ' + fmtDate(t.removeDate) : ''}`, 9, 'normal', 40);
     }
   }
-  // Fortsæt i appen
-  y += 8; need(18); doc.setDrawColor(255, 122, 26); doc.setLineWidth(0.6); doc.line(M, y - 4, W - M, y - 4);
-  line(T('Fortsæt historikken i Motorphile'), 11, 'bold', 30);
-  line(T('Importér .motorphile-filen under Køretøjer i appen, så følger hele historikken og bilagene med.'), 9, 'normal', 90);
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(150); doc.text(`${clean(v.name)} · ${i}/${pages}`, W - M, 292, { align: 'right' }); }
   return doc.output('blob');
