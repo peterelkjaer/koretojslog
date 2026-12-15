@@ -22,7 +22,8 @@ public class CarData {
         boolean hasService = false; // mindst én påmindelse med km eller dato
         double serviceKm = Double.NaN; // km til nærmeste km-påmindelse (negativ = overskredet)
         long serviceDays = Long.MIN_VALUE; // dage til nærmeste dato-påmindelse
-        boolean sndService = true, sndFuel = true;
+        // Valgte advarselslyde (navne fra SoundBank; "none" = ingen lyd)
+        String sndSvcY = "double", sndSvcR = "three", sndFuelY = "double", sndFuelR = "three";
 
         /** Teksten i servicebjælken, f.eks. "Service om 300 km", på det valgte sprog. */
         String serviceText() {
@@ -49,6 +50,9 @@ public class CarData {
         return String.format(java.util.Locale.ROOT, "%,d", Math.round(Math.max(0, v))).replace(',', '.');
     }
 
+    /** Android Auto-skærmen er i gang og spiller selv advarselslydene. */
+    static volatile boolean carScreen = false;
+
     static void save(Context c, String json) { TripStore.prefs(c).edit().putString("carData", json).apply(); }
 
     static Dash compute(Context c) { return compute(c, null); }
@@ -60,7 +64,13 @@ public class CarData {
         try {
             JSONObject root = new JSONObject(TripStore.prefs(c).getString("carData", "{}"));
             JSONObject snd = root.optJSONObject("sounds");
-            if (snd != null) { d.sndService = snd.optBoolean("service", true); d.sndFuel = snd.optBoolean("fuel", true); }
+            if (snd != null) {
+                // "service"/"fuel" er til/fra-valgene fra før 2.5.0; de gælder, indtil appen har gemt et nyt øjebliksbillede
+                if (!snd.optBoolean("service", true)) d.sndSvcY = d.sndSvcR = SoundBank.NONE;
+                if (!snd.optBoolean("fuel", true)) d.sndFuelY = d.sndFuelR = SoundBank.NONE;
+                d.sndSvcY = snd.optString("svcY", d.sndSvcY); d.sndSvcR = snd.optString("svcR", d.sndSvcR);
+                d.sndFuelY = snd.optString("fuelY", d.sndFuelY); d.sndFuelR = snd.optString("fuelR", d.sndFuelR);
+            }
             int warnKm = root.optInt("warnKm", 1000), warnDays = root.optInt("warnDays", 30);
             int fuelYellow = root.optInt("fuelYellow", 50), fuelRed = root.optInt("fuelRed", 25);
             d.warnKmUsed = warnKm;
@@ -132,6 +142,7 @@ public class CarData {
             o.put("tripKm", d.tripKm); o.put("odo", d.odo); o.put("range", d.range); o.put("fullRange", d.fullRange);
             o.put("service", d.service); o.put("hasService", d.hasService); o.put("fuel", d.fuel); o.put("serviceText", d.serviceText());
             o.put("tripActive", TripService.running);
+            o.put("carScreen", carScreen); // så telefonen ikke spiller de samme lyde
         } catch (Exception ignored) { }
         return o;
     }

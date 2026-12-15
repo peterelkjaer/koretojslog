@@ -78,8 +78,8 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         return new NavigationTemplate.Builder().setActionStrip(strip).build();
     }
 
-    @Override public void onCreate(@NonNull LifecycleOwner owner) { startLocation(); handler.post(ticker); }
-    @Override public void onDestroy(@NonNull LifecycleOwner owner) { handler.removeCallbacks(ticker); stopLocation(); }
+    @Override public void onCreate(@NonNull LifecycleOwner owner) { CarData.carScreen = true; startLocation(); handler.post(ticker); }
+    @Override public void onDestroy(@NonNull LifecycleOwner owner) { CarData.carScreen = false; handler.removeCallbacks(ticker); stopLocation(); }
 
     private void startLocation() {
         fused = LocationServices.getFusedLocationProviderClient(getCarContext());
@@ -116,23 +116,23 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         return f.replace(',', 'X').replace('.', ',').replace('X', '.');
     }
 
-    // ---- lyde: lyd 4 (pling) ved gul lampe, lyd 9 (tre toner) ved rød ----
+    // ---- lyde: brugeren vælger selv lyden til hver lampe (gul/rød) i Indstillinger ----
     private Location lastLoc;
     private double sessionMeters = 0, alarmAt = -1;
     private int prevService = 0, prevFuel = 0;
 
     private void evaluateSounds(CarData.Dash d) {
-        // Service: gul = pling én gang, rød = tre toner og igen for hver 20 km
-        if (d.service == 1 && prevService == 0 && d.sndService) Sounds.pling(getCarContext());
+        // Service: gul = én gang, rød = én gang og igen for hver 20 km
+        if (d.service == 1 && prevService == 0) Sounds.play(getCarContext(), d.sndSvcY);
         if (d.service == 2) {
             if (prevService != 2 || (alarmAt >= 0 && sessionMeters - alarmAt >= 20_000)) {
-                alarmAt = sessionMeters; if (d.sndService) Sounds.chime(getCarContext());
+                alarmAt = sessionMeters; Sounds.play(getCarContext(), d.sndSvcR);
             }
         } else alarmAt = -1;
         prevService = d.service;
         // Brændstof: én lyd, når lampen skifter til gul eller rød
         int f = Math.max(0, d.fuel);
-        if (f > prevFuel && d.sndFuel) { if (f == 2) Sounds.chime(getCarContext()); else Sounds.pling(getCarContext()); }
+        if (f > prevFuel) Sounds.play(getCarContext(), f == 2 ? d.sndFuelR : d.sndFuelY);
         prevFuel = f;
     }
 

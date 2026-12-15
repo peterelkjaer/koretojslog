@@ -326,3 +326,8 @@ details.fold > .fold-b { padding-top: 10px; }
 .r-name { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; }
 .r-name #rName { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .r-caret { flex: none; }
+
+/* Advarselslyde i Indstillinger */
+.snd-row { display: flex; gap: 8px; }
+.snd-row select { flex: 1; min-width: 0; }
+.snd-row .btn { flex: none; white-space: nowrap; }

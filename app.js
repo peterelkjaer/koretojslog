@@ -1,7 +1,7 @@
 /* Motorphile (tidl. Motorist og Køretøjslog) – vedligeholdelse, udgifter, ture og kilometer. Data gemmes lokalt og synkroniseres til Google Drive. */
 'use strict';
 
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 /* Kører vi som Android-app (APK)? Så bruges Androids eget Google-login, deling og udskrift. */
 const IS_NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 const NativePl = name => {
@@ -263,7 +263,7 @@ function pushCarData() {
     const lim = fuelLimits();
     const json = JSON.stringify({ updated: Date.now(), lang: LANG, units: UNITS, warnKm: +(localStorage.getItem('aaWarnKm') || 1000), warnDays: +(localStorage.getItem('aaWarnDays') || 30),
       fuelYellow: lim.yellow, fuelRed: lim.red,
-      sounds: { service: localStorage.getItem('aaSndService') !== '0', fuel: localStorage.getItem('aaSndFuel') !== '0' }, vehicles });
+      sounds: { svcY: Snd.pref('svcY'), svcR: Snd.pref('svcR'), fuelY: Snd.pref('fuelY'), fuelR: Snd.pref('fuelR') }, vehicles });
     Promise.resolve(NH.setCarData({ json })).catch(() => {});
   } catch (e) { console.warn('pushCarData', e); }
 }
@@ -1413,10 +1413,12 @@ function renderSettings() {
         <div class="f"><label class="lbl">Rød under (${dU()})</label><input id="aaFuelRed" type="number" inputmode="numeric" value="${inD(fuelLimits().red)}"></div>
       </div>
       ${feat('range') ? '' : '<p class="muted small" style="margin:0 0 8px">Brændstoflampen kræver, at <b>⛽ Rækkevidde</b> er slået til under Funktioner.</p>'}
-      ${IS_NATIVE ? `<div class="lbl" style="margin:10px 0 4px">Lyde i Android Auto</div>
-      ${[['aaSndService', '🔧 Servicelampe: “pling” ved gul, tre toner ved rød (gentages hver 20. km)'], ['aaSndFuel', '⛽ Brændstoflampe: “pling” ved gul, tre toner ved rød']].map(([k, l]) =>
-        `<label class="check"><input type="checkbox" id="${k}" ${localStorage.getItem(k) !== '0' ? 'checked' : ''}> ${l}</label>`).join('')}
-      <details style="margin-top:6px"><summary class="small">Sådan får du appen frem i Android Auto</summary><ol class="small" style="margin:6px 0 0;padding-left:20px">
+      <div class="lbl" style="margin:10px 0 4px">🔔 Advarselslyde</div>
+      ${SND_SLOTS.map(([k, l]) => `<div class="f"><label class="lbl" for="snd-${k}">${l}</label>
+        <div class="snd-row"><select id="snd-${k}">${SOUNDS.map(([id, n]) => `<option value="${id}" ${Snd.pref(k) === id ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <button type="button" class="btn" id="sndTest-${k}">▶ Hør</button></div></div>`).join('')}
+      <p class="muted small" style="margin:0 0 8px">${IS_NATIVE ? 'Lydene spilles i Ride Mode på telefonen og i Android Auto.' : 'Lydene spilles i Ride Mode.'} Lyden til den røde servicelampe gentages hver 20. km.</p>
+      ${IS_NATIVE ? `      <details style="margin-top:6px"><summary class="small">Sådan får du appen frem i Android Auto</summary><ol class="small" style="margin:6px 0 0;padding-left:20px">
         <li>Åbn Android Auto-indstillingerne på telefonen (Indstillinger → søg “Android Auto”).</li>
         <li>Rul ned og tryk 10 gange på <b>Version</b>, og godkend udviklertilstand.</li>
         <li>Tryk ⋮ øverst → <b>Udviklerindstillinger</b> → slå <b>Ukendte kilder</b> til.</li>
@@ -1449,7 +1451,10 @@ function renderSettings() {
   $$('.featChk').forEach(c => c.onchange = () => { const st = featState(); st[c.dataset.id] = c.checked; localStorage.setItem('features', JSON.stringify(st)); pushCarData(); toast(c.checked ? 'Slået til' : 'Slået fra'); });
   for (const k of ['aaWarnKm', 'aaWarnDays', 'aaFuelYellow', 'aaFuelRed']) if ($('#' + k)) $('#' + k).onchange = e => {
     const v = Math.max(0, num(e.target.value) || 0); localStorage.setItem(k, String(k === 'aaWarnDays' ? v : Math.round(fromD(v)))); pushCarData(); toast('Gemt'); };
-  for (const k of ['aaSndService', 'aaSndFuel']) if ($('#' + k)) $('#' + k).onchange = e => { localStorage.setItem(k, e.target.checked ? '1' : '0'); pushCarData(); };
+  for (const [k] of SND_SLOTS) {
+    $('#snd-' + k).onchange = e => { localStorage.setItem('snd_' + k, e.target.value); pushCarData(); Snd.play(e.target.value, true); };
+    $('#sndTest-' + k).onclick = () => { const id = Snd.pref(k); if (id === 'none') toast('Ingen lyd valgt'); Snd.play(id, true); };
+  }
   if ($('#cid')) $('#cid').onchange = e => { localStorage.setItem('clientId', e.target.value.trim()); toast('Client ID gemt'); };
   $('#imp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -2076,6 +2081,60 @@ function allTripsMap(vid) {
   draw('alle').catch(e => { $('#allMap', m).innerHTML = `<p class="muted small" style="padding:20px">Kortet kunne ikke indlæses (${esc(e.message)}).</p>`; });
 }
 
+/* ---------- Advarselslyde (fra 2.5.0) ---------- */
+// I Android-appen spilles de af den native del (SoundBank.java), så musikken dæmpes. I browseren laves de her
+// efter de samme opskrifter – ret begge steder. Valgene gemmes på enheden som snd_<lampe>.
+const SOUNDS = [['ping', 'Enkelt pling'], ['drop', 'Dråbe'], ['double', 'Dobbelt-pling'], ['three', 'Tre bløde toner'], ['fanfare', 'Fanfare'], ['gong', 'Gong'], ['beep', 'Bip-bip'], ['alarm', 'Alarm'], ['none', 'Ingen lyd']];
+const SND_SLOTS = [['svcY', '🔧 Service – gul lampe'], ['svcR', '🔧 Service – rød lampe'], ['fuelY', '⛽ Brændstof – gul lampe'], ['fuelR', '⛽ Brændstof – rød lampe']];
+const Snd = {
+  RATE: 22050, ac: null, cur: null, until: 0, cache: {},
+  pref(slot) {
+    const v = localStorage.getItem('snd_' + slot);
+    if (SOUNDS.some(([id]) => id === v)) return v;
+    // Fra før 2.5.0: ét flueben pr. lampe
+    if (localStorage.getItem(slot.startsWith('svc') ? 'aaSndService' : 'aaSndFuel') === '0') return 'none';
+    return slot.endsWith('Y') ? 'double' : 'three';
+  },
+  pcm(id) {
+    if (this.cache[id]) return this.cache[id];
+    const R = this.RATE, P = Math.PI, sin = Math.sin, exp = Math.exp;
+    const tone = (dur, f) => Float64Array.from({ length: Math.floor(R * dur) }, (_, i) => f(i / R));
+    const bell = (f, dur, d, vol, d2) => tone(dur, t => (sin(2 * P * f * t) * exp(-t * d) + 0.2 * sin(4 * P * f * t) * exp(-t * d2)) / 1.2 * Math.min(1, t / 0.004) * vol);
+    const beep = (f, dur, vol) => tone(dur, t => (sin(2 * P * f * t) + 0.25 * sin(6 * P * f * t)) / 1.25 * Math.min(1, t / 0.008, (dur - t) / 0.012) * vol);
+    const glide = (a, b, dur, vol) => tone(dur, t => sin(2 * P * (a * t + (b - a) * t * t / (2 * dur))) * Math.min(1, t / 0.005) * exp(-t * 9) * vol);
+    const r = {
+      ping: () => [0.8, [0, bell(880, 0.8, 6, 0.5, 10)]],
+      drop: () => [0.7, [0, glide(500, 1150, 0.3, 0.6)], [0.2, glide(650, 1450, 0.4, 0.6)]],
+      double: () => [0.75, [0, bell(659, 0.5, 9, 0.4, 12)], [0.16, bell(880, 0.55, 8, 0.4, 12)]],
+      three: () => [1.3, [0, bell(784, 0.6, 5, 0.5, 9)], [0.3, bell(659, 0.6, 5, 0.5, 9)], [0.6, bell(523, 0.7, 4, 0.5, 9)]],
+      fanfare: () => [1.1, [0, bell(523, 0.4, 9, 0.45, 12)], [0.11, bell(659, 0.4, 9, 0.45, 12)], [0.22, bell(784, 0.4, 9, 0.45, 12)], [0.33, bell(1047, 0.75, 5, 0.5, 9)]],
+      gong: () => [1.8, [0, bell(523, 1.8, 2.4, 0.5, 4)], [0, bell(785, 1.5, 3.5, 0.25, 6)]],
+      beep: () => [0.45, [0, beep(1000, 0.13, 0.45)], [0.22, beep(1000, 0.13, 0.45)]],
+      alarm: () => [1.3, ...[0, 0.42, 0.84].flatMap(t => [[t, beep(1175, 0.17, 0.55)], [t + 0.18, beep(880, 0.17, 0.55)]])],
+    }[id];
+    if (!r) return null;
+    const [len, ...parts] = r(), out = new Float32Array(Math.floor(R * len));
+    for (const [s, p] of parts) { const o = Math.floor(R * s); for (let i = 0; i < p.length && o + i < out.length; i++) out[o + i] += p[i]; }
+    return (this.cache[id] = out);
+  },
+  /** Browseren tillader kun lyd efter et tryk; kaldes, når Ride Mode åbnes. */
+  unlock() {
+    if (IS_NATIVE) return;
+    try { this.ac = this.ac || new (window.AudioContext || window.webkitAudioContext)(); if (this.ac.state === 'suspended') this.ac.resume().catch(() => {}); } catch (e) { this.ac = null; }
+  },
+  /** preview = prøv en lyd (afbryder den, der spiller). Ellers venter lyden, til den forrige er færdig. */
+  play(id, preview) {
+    if (IS_NATIVE) { if (NH.playSound) Promise.resolve(NH.playSound({ id, preview: !!preview })).catch(() => {}); return; }
+    this.unlock(); const ac = this.ac; if (!ac) return;
+    if (preview) { if (this.cur) { try { this.cur.stop(); } catch (e) { } this.cur = null; } this.until = 0; }
+    const pcm = id === 'none' ? null : this.pcm(id); if (!pcm) return;
+    const b = ac.createBuffer(1, pcm.length, this.RATE); b.copyToChannel(pcm, 0);
+    const s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination);
+    const at = Math.max(ac.currentTime, this.until); s.start(at);
+    this.until = at + b.duration + 0.25; this.cur = s;
+  }
+};
+
 /* ---------- Ride Mode på telefonen (design F "Adventure-TFT") ---------- */
 // Samme tal som Android Auto-skærmen. I Android-appen hentes de fra den native del (tur, køretøj ud fra Bluetooth);
 // i browseren beregnes de her. Hastigheden kommer fra telefonens GPS.
@@ -2135,13 +2194,14 @@ const Ride = {
       </div>
       <div class="r-svc" id="rSvc">${ICON_SVC}<span id="rSvcText"></span></div></div>`;
     this.el = el; this.speed = -1; this.fix = 0; this.last = null; this.meters = 0; this.pick = null; this.shownId = null; this.tripActive = false;
+    this.prevSvc = 0; this.prevFuel = 0; this.alarmAt = -1; this.silent = false; Snd.unlock();
     pushLayer(el);
     el._cleanup = () => this.stop();
     $('[data-ride="veh"]', el).onclick = () => { // tryk på navnet = næste køretøj
       const vs = activeVehicles(); if (vs.length < 2) return toast('Du har kun ét køretøj');
       if (this.tripActive) return toast('Køretøjet følger turen, der logges nu (Bluetooth)');
       const i = vs.findIndex(v => v.id === (this.shownId || this.vid()));
-      this.pick = vs[(i + 1) % vs.length].id;
+      this.pick = vs[(i + 1) % vs.length].id; this.silent = true; // man kigger selv på skærmen, så ingen lyd ved skiftet
       if (!IS_NATIVE) localStorage.setItem('rideVehicle', this.pick);
       this.tick();
     };
@@ -2167,6 +2227,16 @@ const Ride = {
     this.last = { lat: c.latitude, lon: c.longitude, t: now };
     if (v != null) { this.speed = v; this.fix = Date.now(); }
   },
+  /** Samme regler som i Android Auto (DashScreen.evaluateSounds). Er bilens skærm i gang, spiller kun den. */
+  sounds(d) {
+    const svc = d.hasService ? d.service : 0, fuel = Math.max(0, d.fuel), quiet = this.silent || d.carScreen; this.silent = false;
+    const play = slot => { if (!quiet) Snd.play(Snd.pref(slot)); };
+    if (svc === 1 && this.prevSvc === 0) play('svcY');
+    if (svc === 2) { if (this.prevSvc !== 2 || this.meters - this.alarmAt >= 20000) { this.alarmAt = this.meters; play('svcR'); } }
+    this.prevSvc = svc;
+    if (fuel > this.prevFuel) play(fuel === 2 ? 'fuelR' : 'fuelY');
+    this.prevFuel = fuel;
+  },
   async tick() {
     const el = this.el; if (!el) return;
     let d = null;
@@ -2174,6 +2244,7 @@ const Ride = {
     if (!d || !d.name) d = webDash(this.pick || this.vid());
     this.shownId = d.id || null; this.tripActive = !!d.tripActive;
     if (!this.el) return;
+    this.sounds(d);
     const set = (id, t) => { const x = $('#' + id, el); if (x && x.textContent !== t) x.textContent = t; };
     const fresh = Date.now() - this.fix < 5000 && this.speed >= 0;
     const spd = fresh ? Math.round(this.speed < 3 ? 0 : toD(this.speed)) : -1;

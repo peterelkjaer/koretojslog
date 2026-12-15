@@ -382,6 +382,14 @@ public class NativeHelperPlugin extends Plugin {
         catch (Exception e) { call.reject(e.getMessage()); }
     }
 
+    /** Advarselslyd. preview = prøv lyden i Indstillinger (afbryder den, der spiller). */
+    @PluginMethod
+    public void playSound(PluginCall call) {
+        String id = call.getString("id", SoundBank.NONE);
+        if (Boolean.TRUE.equals(call.getBoolean("preview", false))) Sounds.preview(getContext(), id); else Sounds.play(getContext(), id);
+        call.resolve();
+    }
+
     /** Hold skærmen tændt, mens Ride Mode vises på telefonen. */
     @PluginMethod
     public void keepAwake(PluginCall call) {
