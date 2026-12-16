@@ -18,6 +18,9 @@ final class DashLayout {
         return Math.max(0, Math.min(inset, Math.round(height * 0.14f)));
     }
 
+    /** Rundt speedometer (fra 2.6.0): kun i fuld skærm, og når der er bredde nok til både ringen og felterne. */
+    static boolean ring(int w, int h, boolean split) { return !split && w >= h * 1.45f; }
+
     /** Splitskærm: kant på begge sider af den synlige flade, eller tydeligt smallere end den har været. */
     static boolean split(int width, int left, int right, int widest) {
         int min = Math.max(2, width / 100);

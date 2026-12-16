@@ -3,6 +3,7 @@ package dk.peterelkjaer.koretojslog;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -37,8 +38,9 @@ import com.google.android.gms.location.Priority;
 import java.util.Locale;
 
 /**
- * Ride Mode i Android Auto, design F "Adventure-TFT": statuslinje med lamper (intet ur fra 2.3.2; Android Auto viser sit eget), stor hastighed
- * med fartskala, felter med kilometertal, tur og rækkevidde og en servicebjælke i bunden.
+ * Ride Mode i Android Auto. Fuld skærm (fra 2.6.0): rundt speedometer med 40 segmenter i en ring og farten i midten;
+ * til højre lamper, felter med kilometertal, tur og rækkevidde og servicebjælken.
+ * Splitskærm og smalle skærme: design F "Adventure-TFT" med vandret fartskala. Intet ur; Android Auto viser sit eget.
  * Tegnes direkte på skærmen (navigationsapp-skabelon), så hastigheden opdateres live.
  */
 public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecycleObserver {
@@ -161,37 +163,23 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         int aw = a.width(), ah = a.height();
         if (aw <= 0 || ah <= 0) return;
         CarData.Dash d = CarData.compute(getCarContext());
-        final String lg = d.lang, un = d.units, kmh = L10n.miles(un) ? "mph" : L10n.t(lg, "kmh"), du = L10n.distUnit(un);
+        final String un = d.units, kmh = speedUnit(d);
         evaluateSounds(d);
         float u = Math.min(ah / 480f, aw / 800f);           // én enhed = 1 px i designets 800×480
         float pad = 16 * u, L = a.left + pad, RT = a.right - pad, T = a.top + 12 * u, B = a.bottom - 12 * u;
         p.setStyle(Paint.Style.FILL);
+        if (DashLayout.ring(aw, ah, DashLayout.split(width, v.left, v.right, widest))) { renderRing(c, d, L, T, RT, B, u); return; }
 
-        // ---- Statuslinje: lamper og ur til venstre ----
-        float barH = 38 * u, lampW = 46 * u;
-        RectF lamp = new RectF(L, T, L + lampW, T + barH);
-        // Lampen lyser kun, når service kræver opmærksomhed (gul/rød); ellers er den slukket
-        if (d.hasService && d.service >= 1) drawLamp(c, lamp, R.drawable.ic_service, lampColor(d.service), BG, u);
-        else drawLamp(c, lamp, R.drawable.ic_service, LAMP_OFF, ICON_OFF, u);
-        lamp.offset(lampW + 10 * u, 0);
-        if (d.fuel >= 1) drawLamp(c, lamp, R.drawable.ic_fuel, lampColor(d.fuel), BG, u);
-        else drawLamp(c, lamp, R.drawable.ic_fuel, LAMP_OFF, ICON_OFF, u);
-        // Intet ur fra 2.3.2: Android Auto viser altid klokken selv
+        // ---- Statuslinje: lamper til venstre (intet ur: Android Auto viser altid klokken selv) ----
+        float barH = 38 * u;
+        drawLamps(c, d, L, T, u);
         float lineY = T + barH + 8 * u;
         p.setColor(LINE); p.setStrokeWidth(Math.max(1, u)); c.drawLine(L, lineY, RT, lineY, p);
 
         // ---- Servicebjælke i bunden ----
         float svcH = 50 * u;
         RectF svc = new RectF(L, B - svcH, RT, B);
-        boolean svcOn = d.hasService && d.service >= 1;   // slukket (grå) når alt er OK
-        int sc = svcOn ? lampColor(d.service) : DIM;
-        p.setColor(svcOn ? lampBg(d.service) : PANEL); c.drawRoundRect(svc, 10 * u, 10 * u, p);
-        String st = d.serviceText();
-        p.setTypeface(bold); fit(st, 24 * u, svc.width() - 80 * u);
-        float tw = p.measureText(st), isz = 26 * u, gx = svc.centerX() - (tw + isz + 12 * u) / 2;
-        icon(c, R.drawable.ic_service, gx, svc.centerY() - isz / 2, isz, sc);
-        p.setColor(sc); p.setTextAlign(Paint.Align.LEFT);
-        c.drawText(st, gx + isz + 12 * u, svc.centerY() + p.getTextSize() * 0.36f, p);
+        drawService(c, svc, d, u);
 
         // ---- Hovedområdet ----
         float mt = lineY + 12 * u, mb = svc.top - 12 * u, mh = mb - mt;
@@ -203,16 +191,12 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         float gap = 10 * u, unitH = (mh - 2 * gap) / 3.25f;
         RectF b1 = new RectF(colL, mt, RT, mt + unitH), b2 = new RectF(colL, b1.bottom + gap, RT, b1.bottom + gap + unitH),
             b3 = new RectF(colL, b2.bottom + gap, RT, mb);
-        valueBox(c, b1, L10n.t(lg, "odo"), d.odo >= 0 ? L10n.fmt(lg, Math.floor(L10n.dist(un, d.odo)), 0) : "–", du, ORANGE, TEXT, u);
-        valueBox(c, b2, L10n.t(lg, "trip"), d.tripKm >= 0 ? L10n.fmt(lg, L10n.dist(un, d.tripKm), 1) : "–", du, ORANGE, TEXT, u);
-        int fc = d.fuel >= 1 ? lampColor(d.fuel) : TEXT;
-        drawRangeBox(c, b3, d, d.fuel >= 1 ? fc : ORANGE, fc, u);
+        drawBoxes(c, d, b1, b2, b3, false, u);
 
         // Venstre: hastighed, km/t og fartskala
         // Fra 2.3.2: større mellemrum til højre kolonne, så "km/t" aldrig rører feltkanten
         float lL = L, lR = colL - 32 * u, lw = lR - lL;
-        boolean fresh = System.currentTimeMillis() - lastFix < 5000 && speedKmh >= 0;
-        int spd = fresh ? Math.round(speedKmh < 3 ? 0 : (float) L10n.dist(un, speedKmh)) : -1;
+        int spd = speed(d);
         String sp = spd >= 0 ? String.valueOf(spd) : "–";
         float scaleH = 20 * u, labelsH = 22 * u, below = 14 * u + scaleH + 8 * u + labelsH;
         p.setTypeface(bold);
@@ -252,52 +236,162 @@ public class DashScreen extends Screen implements SurfaceCallback, DefaultLifecy
         }
     }
 
-    private void valueBox(Canvas c, RectF b, String label, String value, String unit, int stripe, int valColor, float u) {
-        p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
-        p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
-        float x = b.left + 16 * u, inner = b.width() - 36 * u;
-        // Fra 2.3.1: tallet fylder feltet (ingen fast loftgrænse) og etiketten er større, så begge kan læses under kørsel
-        float valS = (b.height() - 12 * u) * 0.66f;
-        p.setTypeface(bold); p.setTextSize(valS);
-        // Fra 2.3.2: tal og enhed måles samlet (det tegnede blæk, ikke kun bredden), og der er luft til kanten
-        float vw = numWidth(value); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = tw(" " + unit);
-        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = numWidth(value); }
-        float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
-        p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(label, labS, inner); labS = p.getTextSize();
-        float total = labS + 6 * u + valS * 0.75f, top = b.top + (b.height() - total) / 2;
-        p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
-        c.drawText(label, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
-        float vy = top + labS + 6 * u + valS * 0.75f;
-        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); drawNum(c, value, x, vy);
-        p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(" " + unit, x + vw, vy, p);
+    /** Farten i den valgte enhed; -1 = ingen frisk GPS-position. */
+    private int speed(CarData.Dash d) {
+        boolean fresh = System.currentTimeMillis() - lastFix < 5000 && speedKmh >= 0;
+        return fresh ? Math.round(speedKmh < 3 ? 0 : (float) L10n.dist(d.units, speedKmh)) : -1;
     }
 
-    private void drawRangeBox(Canvas c, RectF b, CarData.Dash d, int stripe, int valColor, float u) {
-        p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
-        p.setColor(stripe); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
-        float x = b.left + 16 * u, r = b.right - 20 * u, inner = r - x;
-        // Label øverst, tallet under og E–F-bjælken nederst (samme opbygning som de andre felter).
-        // Fra 2.3.2: er rækkevidden ukendt, vises kun "–" uden enhed og uden bjælke, så det ikke ligner en tom tank.
+    private static String speedUnit(CarData.Dash d) { return L10n.miles(d.units) ? "mph" : L10n.t(d.lang, "kmh"); }
+
+    /** Rundt speedometer (fra 2.6.0), tegnet efter skitse 1: ring til venstre i fuld højde, resten i højre kolonne. */
+    private void renderRing(Canvas c, CarData.Dash d, float L, float T, float RT, float B, float u) {
+        // Ringen er tegnet i et felt på 360 × 312 med centrum 180 fra venstre og 180 fra toppen
+        float colMin = (RT - L) * 0.41f, gap = 20 * u;
+        float k = Math.min((B - T) / 312f, (RT - L - gap - colMin) / 360f);
+        float cx = L + 180 * k, cy = T + ((B - T) - 312 * k) / 2 + 180 * k;
+        boolean mi = L10n.miles(d.units);
+        int spd = speed(d), n = 40, max = mi ? 120 : 200, step = mi ? 10 : 20;
+        int lit = spd > 0 ? Math.min(n, Math.round(spd / (float) max * n)) : 0;
+        Path seg = new Path();
+        for (int i = 0; i < n; i++) {
+            double a = Math.toRadians(135 + i * 6.75 + 0.8), b = Math.toRadians(135 + (i + 1) * 6.75 - 0.8);
+            float r1 = 124 * k, r2 = 148 * k;
+            seg.reset();
+            seg.moveTo(cx + r1 * (float) Math.cos(a), cy + r1 * (float) Math.sin(a));
+            seg.lineTo(cx + r2 * (float) Math.cos(a), cy + r2 * (float) Math.sin(a));
+            seg.lineTo(cx + r2 * (float) Math.cos(b), cy + r2 * (float) Math.sin(b));
+            seg.lineTo(cx + r1 * (float) Math.cos(b), cy + r1 * (float) Math.sin(b));
+            seg.close();
+            p.setColor(i < lit ? ORANGE : SEG_OFF); c.drawPath(seg, p);
+        }
+        p.setTypeface(semi); p.setTextSize(18 * k); p.setColor(DIM); p.setTextAlign(Paint.Align.CENTER);
+        for (int x = 0; x <= max; x += step) {
+            double a = Math.toRadians(135 + 270.0 * x / max);
+            c.drawText(String.valueOf(x), cx + 165 * k * (float) Math.cos(a), cy + 165 * k * (float) Math.sin(a) + 6.3f * k, p);
+        }
+        // Farten i midten. Størrelsen passer til tre cifre inden for ringen, så den er den samme ved alle hastigheder
+        String sp = spd >= 0 ? String.valueOf(spd) : "–";
+        p.setTypeface(bold); p.setTextSize(118 * k);
+        float w3 = numWidth("000"), maxW = 206 * k;
+        if (w3 > maxW) p.setTextSize(118 * k * maxW / w3);
+        p.setColor(TEXT);
+        drawNum(c, sp, cx - numWidth(sp) / 2, cy + 28 * k);
+        p.setTypeface(semi); p.setTextSize(26 * k); p.setColor(ORANGE); p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(speedUnit(d), cx, cy + 64 * k, p);
+
+        // ---- Højre kolonne ----
+        float colL = L + 360 * k + gap, g = 10 * u, svcH = 54 * u;
+        drawLamps(c, d, colL, T, u);
+        float lineY = T + 46 * u;
+        p.setColor(LINE); p.setStrokeWidth(Math.max(1, u)); c.drawLine(colL, lineY, RT, lineY, p);
+        RectF svc = new RectF(colL, B - svcH, RT, B);
+        drawService(c, svc, d, u);
+        float mt = lineY + g, mb = svc.top - g, h = (mb - mt - 2 * g) / 3.45f;
+        RectF b1 = new RectF(colL, mt, RT, mt + h), b2 = new RectF(colL, b1.bottom + g, RT, b1.bottom + g + h),
+            b3 = new RectF(colL, b2.bottom + g, RT, mb);
+        drawBoxes(c, d, b1, b2, b3, true, u);
+    }
+
+    /** Lampen lyser kun, når noget kræver opmærksomhed (gul/rød); ellers er den slukket. */
+    private void drawLamps(Canvas c, CarData.Dash d, float x, float y, float u) {
+        RectF lamp = new RectF(x, y, x + 46 * u, y + 38 * u);
+        if (d.hasService && d.service >= 1) drawLamp(c, lamp, R.drawable.ic_service, lampColor(d.service), BG, u);
+        else drawLamp(c, lamp, R.drawable.ic_service, LAMP_OFF, ICON_OFF, u);
+        lamp.offset(56 * u, 0);
+        if (d.fuel >= 1) drawLamp(c, lamp, R.drawable.ic_fuel, lampColor(d.fuel), BG, u);
+        else drawLamp(c, lamp, R.drawable.ic_fuel, LAMP_OFF, ICON_OFF, u);
+    }
+
+    private void drawService(Canvas c, RectF svc, CarData.Dash d, float u) {
+        boolean on = d.hasService && d.service >= 1;   // slukket (grå) når alt er OK
+        int col = on ? lampColor(d.service) : DIM;
+        p.setColor(on ? lampBg(d.service) : PANEL); c.drawRoundRect(svc, 10 * u, 10 * u, p);
+        String st = d.serviceText();
+        float isz = 26 * u, sp = 10 * u;
+        p.setTypeface(bold); fit(st, 24 * u, svc.width() - isz - sp - 24 * u);
+        float w = p.measureText(st), x = svc.centerX() - (w + isz + sp) / 2;
+        icon(c, R.drawable.ic_service, x, svc.centerY() - isz / 2, isz, col);
+        p.setColor(col); p.setTextAlign(Paint.Align.LEFT);
+        c.drawText(st, x + isz + sp, svc.centerY() + p.getTextSize() * 0.36f, p);
+    }
+
+    /**
+     * Kilometertal, tur og rækkevidde. Fra 2.6.0 har de tre tal altid samme størrelse: den største, der passer i alle tre felter.
+     * line = etiket til venstre og tal til højre på samme linje, hvis der er plads; ellers etiketten over tallet.
+     */
+    private void drawBoxes(Canvas c, CarData.Dash d, RectF b1, RectF b2, RectF b3, boolean line, float u) {
+        final String lg = d.lang, un = d.units, du = L10n.distUnit(un);
+        // Er rækkevidden ukendt, vises kun "–" uden enhed og uden bjælke, så det ikke ligner en tom tank (2.3.2)
         boolean known = d.range >= 0;
-        float barH = known ? 16 * u : 0, gapV = known ? 10 * u : 0;
-        String v = known ? L10n.fmt(d.lang, Math.round(L10n.dist(d.units, d.range) / 5.0) * 5, 0) : "–";
-        String unit = known ? " " + L10n.distUnit(d.units) : "";
-        float valS = (b.height() - barH - gapV - 12 * u) * 0.62f;
-        p.setTypeface(bold); p.setTextSize(valS);
-        float vw = numWidth(v); p.setTypeface(semi); p.setTextSize(valS * 0.42f); float uw = unit.isEmpty() ? 0 : tw(unit);
-        if (vw + uw > inner) { float k = inner / (vw + uw) * 0.97f; valS *= k; p.setTypeface(bold); p.setTextSize(valS); vw = numWidth(v); }
-        float labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
-        String rl = L10n.t(d.lang, "range");
-        p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(rl, labS, inner); labS = p.getTextSize();
-        float total = labS + 6 * u + valS * 0.75f + gapV + barH, top = b.top + (b.height() - total) / 2;
-        p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
-        c.drawText(rl, x, top + labS * 0.8f, p); p.setLetterSpacing(0);
-        float vy = top + labS + 6 * u + valS * 0.75f;
-        p.setTypeface(bold); p.setTextSize(valS); p.setColor(valColor); drawNum(c, v, x, vy);
-        if (!known) return;
-        p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(unit, x + vw, vy, p);
+        String[] lab = { L10n.t(lg, "odo"), L10n.t(lg, "trip"), L10n.t(lg, "range") };
+        String[] val = { d.odo >= 0 ? L10n.fmt(lg, Math.floor(L10n.dist(un, d.odo)), 0) : "–",
+            d.tripKm >= 0 ? L10n.fmt(lg, L10n.dist(un, d.tripKm), 1) : "–",
+            known ? L10n.fmt(lg, Math.round(L10n.dist(un, d.range) / 5.0) * 5, 0) : "–" };
+        String[] unit = { " " + du, " " + du, known ? " " + du : "" };
+        RectF[] box = { b1, b2, b3 };
+        float segH = known ? 16 * u : 0, segGap = known ? 10 * u : 0, inner = b1.width() - 36 * u;
+        float labS = 20 * u, valS = 0;
+        String[][] rows = new String[3][];
+        if (line) {
+            valS = Math.min(58 * u, Math.min(b1.height() * 0.66f, (b3.height() - segH - segGap) * 0.66f));
+            for (int i = 0; i < 3; i++) {
+                int cut = i == 2 ? lab[i].indexOf(' ') : -1;   // rækkeviddens etiket står på to linjer
+                rows[i] = cut > 0 ? new String[] { lab[i].substring(0, cut), lab[i].substring(cut + 1) } : new String[] { lab[i] };
+                p.setTypeface(semi); p.setTextSize(labS); p.setLetterSpacing(0.08f);
+                float w = 0; for (String r : rows[i]) w = Math.max(w, p.measureText(r));
+                p.setLetterSpacing(0);
+                valS = fitValue(valS, val[i], unit[i], inner - w - 14 * u);
+            }
+            line = valS >= 36 * u;
+        }
+        if (!line) {
+            valS = Math.min((b1.height() - 12 * u) * 0.66f, (b3.height() - segH - segGap - 12 * u) * 0.62f);
+            for (int i = 0; i < 3; i++) valS = fitValue(valS, val[i], unit[i], inner);
+            labS = Math.max(15 * u, Math.min(24 * u, valS * 0.36f));
+        }
+        int fc = d.fuel >= 1 ? lampColor(d.fuel) : TEXT;
+        for (int i = 0; i < 3; i++) {
+            RectF b = box[i];
+            p.setColor(PANEL); c.drawRoundRect(b, 10 * u, 10 * u, p);
+            p.setColor(i == 2 && d.fuel >= 1 ? fc : ORANGE); c.drawRect(b.left, b.top + 2 * u, b.left + 4 * u, b.bottom - 2 * u, p);
+            float x = b.left + 16 * u, r = b.right - 20 * u, vy, vx = x, extra = i == 2 ? segGap + segH : 0;
+            p.setTextAlign(Paint.Align.LEFT);
+            if (line) {
+                float mid = b.top + (b.height() - extra) / 2, lh = labS * 1.15f;
+                p.setTypeface(semi); p.setTextSize(labS); p.setLetterSpacing(0.08f); p.setColor(DIM);
+                float ly = mid + labS * 0.36f - lh * (rows[i].length - 1) / 2f;
+                for (String row : rows[i]) { c.drawText(row, x, ly, p); ly += lh; }
+                p.setLetterSpacing(0);
+                vy = mid + valS * 0.36f; vx = r - valueWidth(valS, val[i], unit[i]);
+            } else {
+                p.setTypeface(semi); p.setLetterSpacing(0.08f); fit(lab[i], labS, inner);
+                float ls = p.getTextSize(), top = b.top + (b.height() - (ls + 6 * u + valS * 0.75f + extra)) / 2;
+                p.setColor(DIM); c.drawText(lab[i], x, top + ls * 0.8f, p); p.setLetterSpacing(0);
+                vy = top + ls + 6 * u + valS * 0.75f;
+            }
+            p.setTypeface(bold); p.setTextSize(valS); p.setColor(i == 2 ? fc : TEXT); drawNum(c, val[i], vx, vy);
+            float vw = numWidth(val[i]);
+            p.setTypeface(semi); p.setTextSize(valS * 0.42f); p.setColor(DIM); c.drawText(unit[i], vx + vw, vy, p);
+            if (i == 2 && known) drawFuelBar(c, d, x, r, line ? b.bottom - 12 * u - segH : vy + segGap, segH, u);
+        }
+    }
+
+    /** Bredden af tal og enhed tilsammen (enheden er 42 % af tallets størrelse). */
+    private float valueWidth(float size, String v, String unit) {
+        p.setTypeface(bold); p.setTextSize(size); float w = numWidth(v);
+        p.setTypeface(semi); p.setTextSize(size * 0.42f);
+        return w + tw(unit);
+    }
+
+    /** Den største størrelse op til size, hvor tal og enhed kan være i bredden (med 3 % luft, hvis der skrumpes). */
+    private float fitValue(float size, String v, String unit, float width) {
+        float w = valueWidth(size, v, unit);
+        return w > width ? Math.max(1, size * width / w * 0.97f) : size;
+    }
+
+    private void drawFuelBar(Canvas c, CarData.Dash d, float x, float r, float sy, float barH, float u) {
         // E [10 segmenter] F
-        float sy = vy + gapV;
         p.setTypeface(semi); p.setTextSize(18 * u); p.setColor(DIM); p.setTextAlign(Paint.Align.LEFT);
         c.drawText("E", x, sy + barH * 0.85f, p);
         float ew = p.measureText("E") + 6 * u; p.setTextAlign(Paint.Align.RIGHT); c.drawText("F", r, sy + barH * 0.85f, p);
